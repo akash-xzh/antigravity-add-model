@@ -13,7 +13,23 @@ import type { GoogleAccount } from './googleAccounts';
 import { getDiagnostics, clearDiagnostics, getRecentModelNames } from './diagnostics';
 import * as path from 'node:path';
 import { allocateModelIdentities } from './modelIdentity';
-import { nativeCatalogCapabilities, nativeModelExperiments, type CustomModelConfig } from './proxy/modelUtils';
+import {
+  DEFAULT_COMPACTION_THRESHOLD_PERCENT,
+  NATIVE_DEFAULT_CHECKPOINT_THRESHOLD,
+  nativeCatalogCapabilities,
+  nativeModelExperiments,
+  type CustomModelConfig,
+} from './proxy/modelUtils';
+import {
+  DEFAULT_IDLE_TIMEOUT_MS,
+  DEFAULT_MAX_RETRIES,
+  DEFAULT_REQUEST_TIMEOUT_MS,
+} from './proxy/customRequest';
+import {
+  DEFAULT_CIRCUIT_BREAKER_COOLDOWN_MS,
+  DEFAULT_CIRCUIT_BREAKER_ENABLED,
+  DEFAULT_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+} from './proxy/circuitBreaker';
 import { getContextInformation } from './chatContext';
 import { detectModelCapabilitiesBatch } from './modelCapabilities';
 import {
@@ -30,6 +46,7 @@ import {
   pingCustomModel,
   checkAllModelsHealth,
   getRecentModels,
+  isContextCardStyle,
   isRecentModel,
   loadDisplaySettings,
   saveDisplaySettings,
@@ -39,7 +56,7 @@ import type { CustomModel } from './proxy';
 
 const ENCRYPTED_SECRET_RE = /^(enc:|local-gcm:|fallback:)/;
 
-const VALID_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh'] as const;
+const VALID_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 type EffortLevel = (typeof VALID_EFFORTS)[number];
 
 const EFFORT_DISPLAY_LABELS: Record<EffortLevel, string> = {
@@ -48,6 +65,7 @@ const EFFORT_DISPLAY_LABELS: Record<EffortLevel, string> = {
   medium: 'Medium',
   high: 'High',
   xhigh: 'XHigh',
+  max: 'Max',
 };
 
 const EFFORT_THINKING_BUDGETS: Record<EffortLevel, number> = {
@@ -56,10 +74,11 @@ const EFFORT_THINKING_BUDGETS: Record<EffortLevel, number> = {
   medium: 4096,
   high: 8192,
   xhigh: 16384,
+  max: 32768,
 };
 
-const EFFORT_DISPLAY_SUFFIX_RE = /\s*\((?:minimal|low|medium|high|xhigh|extra)\)\s*$/i;
-const EFFORT_NAME_SUFFIX_RE = /-(?:minimal|low|medium|high|xhigh)$/i;
+const EFFORT_DISPLAY_SUFFIX_RE = /\s*\((?:minimal|low|medium|high|xhigh|extra|max)\)\s*$/i;
+const EFFORT_NAME_SUFFIX_RE = /-(?:minimal|low|medium|high|xhigh|max)$/i;
 
 const TRANSIENT_MODEL_FIELDS = [
   'originalName',
@@ -413,7 +432,20 @@ export function createModelActions(
           manager.saveModel(entry);
         }
         const keptNames = new Set(entriesToSave.map((entry) => entry.name));
-        for (const oldName of normalizedExisting) {
+        const staleNames = new Set<string>(normalizedExisting);
+        if (uniqueEfforts.length > 0 && baseNameStem !== 'models/') {
+          // Converting a single model into effort variants must retire the plain entry and every
+          // sibling variant of the same stem, otherwise the panel shows both the base name and
+          // the new effort group for one model.
+          staleNames.add(prefixedName);
+          staleNames.add(baseNameStem);
+          const escapedStem = baseNameStem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const stemRe = new RegExp(`^${escapedStem}-(?:minimal|low|medium|high|xhigh|max)$`, 'i');
+          for (const saved of rawModels) {
+            if (stemRe.test(saved.name)) staleNames.add(saved.name);
+          }
+        }
+        for (const oldName of staleNames) {
           if (!keptNames.has(oldName)) {
             manager.store.delete(oldName);
           }
@@ -507,12 +539,64 @@ export function createModelActions(
       return loadDisplaySettings(path.dirname(manager.store.filename));
     },
     'storage:save-display-settings': (settings: unknown) => {
-      const showStatusEmoji =
-        typeof (settings as { showStatusEmoji?: unknown })?.showStatusEmoji === 'boolean'
-          ? (settings as { showStatusEmoji: boolean }).showStatusEmoji
-          : true;
-      saveDisplaySettings({ showStatusEmoji }, path.dirname(manager.store.filename));
-      return { success: true, showStatusEmoji };
+      const dataDir = path.dirname(manager.store.filename);
+      const current = loadDisplaySettings(dataDir);
+      const input =
+        settings && typeof settings === 'object' ? (settings as Record<string, unknown>) : {};
+      const next: ModelDisplaySettings = {
+        showStatusEmoji: typeof input.showStatusEmoji === 'boolean' ? input.showStatusEmoji : current.showStatusEmoji,
+        showProviderName:
+          typeof input.showProviderName === 'boolean' ? input.showProviderName : current.showProviderName === true,
+        contextCardStyle: isContextCardStyle(input.contextCardStyle)
+          ? input.contextCardStyle
+          : current.contextCardStyle ?? 'obsidian',
+        contextCardAnimateOnOpen:
+          typeof input.contextCardAnimateOnOpen === 'boolean'
+            ? input.contextCardAnimateOnOpen
+            : current.contextCardAnimateOnOpen !== false,
+        contextCardAnimDurationMs:
+          typeof input.contextCardAnimDurationMs === 'number' && Number.isFinite(input.contextCardAnimDurationMs)
+            ? input.contextCardAnimDurationMs
+            : current.contextCardAnimDurationMs ?? 1150,
+        contextCardWidth:
+          typeof input.contextCardWidth === 'number' && Number.isFinite(input.contextCardWidth)
+            ? input.contextCardWidth
+            : current.contextCardWidth ?? 364,
+        contextCardShowHistory:
+          typeof input.contextCardShowHistory === 'boolean'
+            ? input.contextCardShowHistory
+            : current.contextCardShowHistory !== false,
+        contextCardShowSparkline:
+          typeof input.contextCardShowSparkline === 'boolean'
+            ? input.contextCardShowSparkline
+            : current.contextCardShowSparkline !== false,
+        contextCardShowSession:
+          typeof input.contextCardShowSession === 'boolean'
+            ? input.contextCardShowSession
+            : current.contextCardShowSession !== false,
+        contextCardShowCost:
+          typeof input.contextCardShowCost === 'boolean'
+            ? input.contextCardShowCost
+            : current.contextCardShowCost !== false,
+        contextCardHistoryBars:
+          typeof input.contextCardHistoryBars === 'number' && Number.isFinite(input.contextCardHistoryBars)
+            ? input.contextCardHistoryBars
+            : current.contextCardHistoryBars ?? 14,
+      };
+      saveDisplaySettings(next, dataDir);
+      return { success: true, ...next };
     },
+    'storage:get-model-defaults': () => ({
+      timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+      idleTimeoutMs: DEFAULT_IDLE_TIMEOUT_MS,
+      maxRetries: DEFAULT_MAX_RETRIES,
+      compactionThresholdPercent: DEFAULT_COMPACTION_THRESHOLD_PERCENT,
+      nativeCheckpointThresholdTokens: NATIVE_DEFAULT_CHECKPOINT_THRESHOLD,
+      circuitBreaker: {
+        enabled: DEFAULT_CIRCUIT_BREAKER_ENABLED,
+        failureThreshold: DEFAULT_CIRCUIT_BREAKER_FAILURE_THRESHOLD,
+        cooldownMs: DEFAULT_CIRCUIT_BREAKER_COOLDOWN_MS,
+      },
+    }),
   };
 }

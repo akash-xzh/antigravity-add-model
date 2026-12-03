@@ -32,8 +32,21 @@ export declare function getRecentModels(): string[];
 export declare function sortCustomModels<T extends {
     name: string;
 }>(models: T[]): T[];
+export type ContextCardStyle = 'obsidian' | 'hud' | 'prism' | 'bento' | 'precision';
+export declare const CONTEXT_CARD_STYLES: readonly ContextCardStyle[];
+export declare function isContextCardStyle(value: unknown): value is ContextCardStyle;
 export interface ModelDisplaySettings {
     showStatusEmoji: boolean;
+    showProviderName?: boolean;
+    contextCardStyle?: ContextCardStyle;
+    contextCardAnimateOnOpen?: boolean;
+    contextCardAnimDurationMs?: number;
+    contextCardWidth?: number;
+    contextCardShowHistory?: boolean;
+    contextCardShowSparkline?: boolean;
+    contextCardShowSession?: boolean;
+    contextCardShowCost?: boolean;
+    contextCardHistoryBars?: number;
 }
 export declare function setDataDirectory(dir: string | undefined): void;
 export declare function getDisplaySettingsPath(dataDir?: string): string;
@@ -41,6 +54,8 @@ export declare function loadDisplaySettings(dataDir?: string): ModelDisplaySetti
 export declare function saveDisplaySettings(settings: ModelDisplaySettings, dataDir?: string): void;
 export declare function isStatusEmojiEnabled(dataDir?: string): boolean;
 export declare function setStatusEmojiEnabled(enabled: boolean, dataDir?: string): void;
+export declare function isProviderNameEnabled(dataDir?: string): boolean;
+export declare function setProviderNameEnabled(enabled: boolean, dataDir?: string): void;
 export declare function getHealthCachePath(dataDir?: string): string;
 export declare function reloadHealthCacheIfChanged(dataDir?: string): Map<string, ModelHealthResult>;
 export declare function loadHealthCache(dataDir?: string, replace?: boolean): Map<string, ModelHealthResult>;

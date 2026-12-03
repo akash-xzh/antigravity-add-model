@@ -33,6 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.DEFAULT_MAX_RETRIES = exports.DEFAULT_IDLE_TIMEOUT_MS = exports.DEFAULT_REQUEST_TIMEOUT_MS = void 0;
 exports.setCompactionNotifier = setCompactionNotifier;
 exports.notifyCompactionIfNeeded = notifyCompactionIfNeeded;
 exports.getProxyMetrics = getProxyMetrics;
@@ -63,6 +64,10 @@ const subagentModels_1 = require("./subagentModels");
 const googlePoolFailover_1 = require("./googlePoolFailover");
 const reasoningReplay_1 = require("./reasoningReplay");
 const conversationUsage_1 = require("./conversationUsage");
+const promptCache_1 = require("./promptCache");
+exports.DEFAULT_REQUEST_TIMEOUT_MS = 120000;
+exports.DEFAULT_IDLE_TIMEOUT_MS = 30000;
+exports.DEFAULT_MAX_RETRIES = 3;
 const circuits = new circuitBreaker_1.CircuitBreaker();
 let compactionNotifier;
 const lastCompactionNotifyAt = new Map();
@@ -104,6 +109,18 @@ function hasUsageOptOut(key) {
         return false;
     if (Date.now() - at > USAGE_OPT_OUT_TTL_MS) {
         usageOptOut.delete(key);
+        return false;
+    }
+    return true;
+}
+/** Endpoints that rejected cache_control or prompt_cache_key. Same scoping and TTL as usageOptOut. */
+const cacheOptOut = new Map();
+function hasCacheOptOut(key) {
+    const at = cacheOptOut.get(key);
+    if (at === undefined)
+        return false;
+    if (Date.now() - at > USAGE_OPT_OUT_TTL_MS) {
+        cacheOptOut.delete(key);
         return false;
     }
     return true;
@@ -332,7 +349,7 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
     let streamStartedAt = 0;
     let firstChunkAt = 0;
     let lastChunkAt = 0;
-    const deadline = Date.now() + (primary.retryBudgetMs ?? Math.max(primary.timeout ?? 120000, 120000));
+    const deadline = Date.now() + (primary.retryBudgetMs ?? Math.max(primary.timeout ?? exports.DEFAULT_REQUEST_TIMEOUT_MS, exports.DEFAULT_REQUEST_TIMEOUT_MS));
     let failure = new UpstreamError('No configured model is currently available.', 503);
     let effectiveModel = primary;
     const diagnostic = (0, diagnostics_1.beginDiagnosticRequest)({
@@ -357,11 +374,24 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
     /** Real provider usage: Antigravity records it per step only when the response carries it. */
     const writeUsage = () => {
         const measured = diagnostic.usage();
-        (0, conversationUsage_1.recordConversationUsage)(prepared.context.conversationId, {
-            ...measured,
-            ttftMs: firstChunkAt ? firstChunkAt - streamStartedAt : undefined,
-            decodeMs: firstChunkAt && lastChunkAt > firstChunkAt ? lastChunkAt - firstChunkAt : undefined,
-        });
+        if (isCompaction) {
+            (0, conversationUsage_1.clearConversationUsage)(prepared.context.conversationId);
+        }
+        else {
+            (0, conversationUsage_1.recordConversationUsage)(prepared.context.conversationId, {
+                ...measured,
+                ttftMs: firstChunkAt ? firstChunkAt - streamStartedAt : undefined,
+                decodeMs: firstChunkAt && lastChunkAt > firstChunkAt ? lastChunkAt - firstChunkAt : undefined,
+                routeKey: `${effectiveModel.provider || ''}|${effectiveModel.apiUrl || ''}|${effectiveModel.externalModelName || effectiveModel.name || ''}`,
+                apiUrl: effectiveModel.apiUrl,
+                provider: effectiveModel.provider,
+                apiFormat: effectiveModel.apiFormat,
+                hasCacheMarkers: effectiveModel.apiFormat === 'anthropic' ||
+                    effectiveModel.provider === 'openrouter' ||
+                    (typeof effectiveModel.apiUrl === 'string' && effectiveModel.apiUrl.toLowerCase().includes('openrouter.ai')),
+                ...(0, conversationUsage_1.estimatePayloadBreakdown)(originalBody),
+            });
+        }
         if (measured.inputTokens === undefined && measured.outputTokens === undefined)
             return;
         if (signal.aborted || res.destroyed)
@@ -412,7 +442,7 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
                 if (modelIndex > 0)
                     counts.fallbacks += 1;
                 let modelFailed = false;
-                const retries = kind === 'generation-test' ? 0 : Math.min(5, Math.max(0, model.maxRetries ?? 3));
+                const retries = kind === 'generation-test' ? 0 : Math.min(5, Math.max(0, model.maxRetries ?? exports.DEFAULT_MAX_RETRIES));
                 const cloudCode = model.provider === 'google-cloudcode';
                 const opencode = !cloudCode && (0, providers_1.isOpencodeEndpoint)(model.apiUrl, model.provider);
                 const accountCount = cloudCode && kind !== 'generation-test'
@@ -515,6 +545,8 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
                             }
                             const effectiveModel = outputBudget ? { ...model, maxOutputTokens: outputBudget } : model;
                             payload = (0, requestOptions_1.applyRequestOptions)(registry.translateRequest(model.provider, body, externalName, format, stateKey), effectiveModel, format, isStream, compactionEffort);
+                            if (!hasCacheOptOut(usageOptOutKey(model, format)))
+                                payload = (0, promptCache_1.applyPromptCache)(payload, effectiveModel, format);
                             // OpenAI-compatible endpoints report tokens only when asked; retried without it
                             // if the provider rejects the field.
                             if (format === 'openai' && isStream && !hasUsageOptOut(usageOptOutKey(model, format)) && payload.stream_options === undefined)
@@ -573,8 +605,8 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
                         const upstream = await new Promise((resolve, reject) => {
                             request = (url.protocol === 'https:' ? https : http).request(url, { method: 'POST', headers, rejectUnauthorized: !model.allowUnauthorized }, resolve);
                             request.once('error', reject);
-                            request.setTimeout(model.idleTimeout ?? 30000, () => triggerTimeout('Upstream idle timeout.'));
-                            totalTimer = setTimeout(() => triggerTimeout('Upstream request timeout.'), Math.min(model.timeout ?? 120000, remaining));
+                            request.setTimeout(model.idleTimeout ?? exports.DEFAULT_IDLE_TIMEOUT_MS, () => triggerTimeout('Upstream idle timeout.'));
+                            totalTimer = setTimeout(() => triggerTimeout('Upstream request timeout.'), Math.min(model.timeout ?? exports.DEFAULT_REQUEST_TIMEOUT_MS, remaining));
                             signal.addEventListener('abort', abort, { once: true });
                             request.end(JSON.stringify(payload));
                         });
@@ -583,13 +615,23 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
                         headerLatencyMs = Date.now() - upstreamStartedAt;
                         const status = upstream.statusCode || 502;
                         if (status < 200 || status >= 300) {
-                            const errorBody = status === 400 ||
+                            const errorBody = kind === 'generation-test' ||
+                                status === 400 ||
                                 status === 413 ||
                                 status === 422 ||
                                 (cloudCode && [403, 429].includes(status)) ||
                                 (opencode && [401, 403].includes(status))
                                 ? await boundedErrorBody(upstream)
                                 : '';
+                            if ((status === 400 || status === 422) &&
+                                !hasCacheOptOut(usageOptOutKey(model, format)) &&
+                                /cache_control|prompt_cache_key/i.test(errorBody)) {
+                                cacheOptOut.set(usageOptOutKey(model, format), Date.now());
+                                payload = (0, promptCache_1.stripPromptCache)(payload);
+                                upstream.destroy();
+                                attempt -= 1;
+                                continue;
+                            }
                             if ((status === 400 || status === 422) &&
                                 !hasUsageOptOut(usageOptOutKey(model, format)) &&
                                 /stream_options|include_usage/i.test(errorBody)) {
@@ -608,6 +650,46 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
                             const overflowHint = contextOverflow
                                 ? ' Context length exceeded the model limit; compact the conversation or switch to a larger-context model.'
                                 : '';
+                            const probeDetail = (() => {
+                                if (kind !== 'generation-test' || !errorBody.trim())
+                                    return '';
+                                let candidate = '';
+                                try {
+                                    const parsed = JSON.parse(errorBody);
+                                    const err = parsed?.error;
+                                    if (typeof err === 'string' && err.trim())
+                                        candidate = err.trim();
+                                    else if (err && typeof err === 'object') {
+                                        if (typeof err.message === 'string' && err.message.trim())
+                                            candidate = err.message.trim();
+                                        else if (typeof err.detail === 'string' && err.detail.trim())
+                                            candidate = err.detail.trim();
+                                        else if (typeof err.code === 'string' && err.code.trim())
+                                            candidate = err.code.trim();
+                                    }
+                                    if (!candidate && typeof parsed?.message === 'string' && parsed.message.trim())
+                                        candidate = parsed.message.trim();
+                                    else if (!candidate && typeof parsed?.detail === 'string' && parsed.detail.trim())
+                                        candidate = parsed.detail.trim();
+                                    else if (!candidate && typeof parsed?.msg === 'string' && parsed.msg.trim())
+                                        candidate = parsed.msg.trim();
+                                }
+                                catch {
+                                    if (!/^<(?:!doctype|html|head|body)\b/i.test(errorBody.trim()))
+                                        candidate = errorBody.trim();
+                                }
+                                if (!candidate)
+                                    return '';
+                                let cleaned = candidate
+                                    .replace(/\bBearer\s+[A-Za-z0-9._\-+/=]{8,}/gi, 'Bearer [redacted]')
+                                    .replace(/\b(?:sk|nvapi|gsk|xai|AIza)[A-Za-z0-9._\-]{8,}/g, '[redacted]')
+                                    .replace(/\s+/g, ' ')
+                                    .trim();
+                                if (model.apiKey && model.apiKey !== 'none' && model.apiKey.length >= 4) {
+                                    cleaned = cleaned.split(model.apiKey).join('[redacted]');
+                                }
+                                return cleaned.length > 260 ? `${cleaned.slice(0, 257)}…` : cleaned;
+                            })();
                             upstream.destroy();
                             throw new UpstreamError(`${cloudCode
                                 ? decision && status === 403
@@ -615,7 +697,7 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
                                     : (0, googleAccessErrors_1.describeGoogleAccessError)(status).message
                                 : opencode && [401, 403].includes(status)
                                     ? (0, providers_1.describeOpencodeAccessError)(status, errorBody)
-                                    : `Upstream returned HTTP ${status}.`}${hint}${overflowHint}`, status, !!decision || status === 408 || status === 429 || status >= 500, retryAfter, contextOverflow || (status !== 400 && status !== 422), decision);
+                                    : probeDetail || `Upstream returned HTTP ${status}.`}${hint}${overflowHint}`, status, !!decision || status === 408 || status === 429 || status >= 500, retryAfter, contextOverflow || (status !== 400 && status !== 422), decision);
                         }
                         if (isStream && String(upstream.headers['content-type']).includes('text/event-stream')) {
                             const decoder = new string_decoder_1.StringDecoder('utf8');
@@ -786,7 +868,12 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
                                 writeUsage();
                             }
                             else {
-                                (0, conversationUsage_1.recordConversationUsage)(prepared.context.conversationId, diagnostic.usage());
+                                if (isCompaction) {
+                                    (0, conversationUsage_1.clearConversationUsage)(prepared.context.conversationId);
+                                }
+                                else {
+                                    (0, conversationUsage_1.recordConversationUsage)(prepared.context.conversationId, diagnostic.usage());
+                                }
                                 prepared.context.modelName = effectiveModel.name;
                                 const routed = subagentRouting_1.subagentRouting.rewriteResponse(mapped, prepared.context, resolveSubagent);
                                 res.writeHead(200, { 'Content-Type': 'application/json' });

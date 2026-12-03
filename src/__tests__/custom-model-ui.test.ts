@@ -439,7 +439,7 @@ describe('custom model settings in the preserved vendor preload', () => {
     });
     await f.click('Edit', f.document.getElementById('agy-custom-models-content')!);
     expect(f.input('agy-compaction-effort').value).toBe('low');
-    expect(f.input('agy-reasoning-effort').value).toBe('xhigh');
+    expect(f.document.getElementById('agy-reasoning-effort')).toBeNull();
     expect(f.input('agy-thinking-budget').value).toBe('8192');
     f.input('agy-compaction-effort', 'none');
     await f.click('Save model');
@@ -456,7 +456,6 @@ describe('custom model settings in the preserved vendor preload', () => {
     expect(f.getModels()[0].compactionReasoningEffort).toBeUndefined();
     await f.click('Edit', f.document.getElementById('agy-custom-models-content')!);
     expect(f.input('agy-compaction-effort').value).toBe('');
-    expect(f.input('agy-reasoning-effort').value).toBe('xhigh');
     expect(f.input('agy-thinking-budget').value).toBe('8192');
   });
 
@@ -615,7 +614,6 @@ describe('custom model settings in the preserved vendor preload', () => {
     f.input('agy-model-name', 'models/renamed');
     f.input('agy-model-id', 'model-a-v2');
     f.input('agy-display-name', 'Updated model');
-    f.input('agy-reasoning-effort', 'high');
     f.input('agy-thinking-budget', '2048');
     f.input('agy-max-output', '8192');
     f.input('agy-context-window', '128000');
@@ -636,7 +634,6 @@ describe('custom model settings in the preserved vendor preload', () => {
         externalModelName: 'model-a-v2',
         apiKey: '********',
         customHeaders: { 'X-Workspace': '********' },
-        reasoningEffort: 'high',
         thinkingBudget: 2048,
         maxOutputTokens: 8192,
         contextWindow: 128000,
@@ -2049,7 +2046,7 @@ describe('Google fleet and native picker search', () => {
     expect(panel('overrides').hidden).toBe(true);
 
     // Inputs in hidden tabs remain accessible in the DOM
-    expect(f.document.getElementById('agy-reasoning-effort')).toBeTruthy();
+    expect(f.document.getElementById('agy-reasoning-effort')).toBeNull();
     expect(f.document.getElementById('agy-thinking-budget')).toBeTruthy();
     expect(f.document.getElementById('agy-compaction-effort')).toBeTruthy();
     expect(f.document.getElementById('agy-compaction-threshold')).toBeTruthy();
@@ -2068,5 +2065,101 @@ describe('Google fleet and native picker search', () => {
     await f.click('Overrides', f.document.querySelector('[role="dialog"]')!);
     expect(panel('network').hidden).toBe(true);
     expect(panel('overrides').hidden).toBe(false);
+  });
+
+  it('auto-formats display name without provider suffix on blur and persists showProviderName toggle', async () => {
+    const f = await fixture();
+    await f.click('+ Add model');
+    const idInput = f.input('agy-model-id', 'hsec/glm-5.3-flash');
+    const DomEvent = f.document.defaultView!.Event;
+    idInput.dispatchEvent(new DomEvent('blur'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(f.input('agy-display-name').value).toBe('GLM 5.3 Flash');
+
+    // Does not overwrite a manually entered display name
+    f.input('agy-display-name', 'Custom Manual Name');
+    f.input('agy-model-id', 'hsec/DeepSeek-V4.1-Flash');
+    f.input('agy-model-id').dispatchEvent(new DomEvent('blur'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(f.input('agy-display-name').value).toBe('Custom Manual Name');
+
+    await f.click('Cancel');
+
+    // Provider name toggle persists showProviderName via storage:save-display-settings
+    const toggle = f.document.getElementById('agy-toggle-provider-name') as HTMLInputElement;
+    expect(toggle).toBeTruthy();
+    expect(toggle.checked).toBe(false);
+    toggle.checked = true;
+    toggle.dispatchEvent(new DomEvent('change'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(f.invoke).toHaveBeenCalledWith('storage:save-display-settings', { showProviderName: true });
+  });
+
+  it('supports Max effort chip and Orchestrator / Executor nativeRoles selector in General tab', async () => {
+    const f = await fixture(undefined, [
+      {
+        ...model,
+        name: 'models/muse',
+        displayName: 'Meta Muse',
+        nativeRoles: ['orchestrator'],
+      },
+    ]);
+    f.handlers['storage:sync-model-efforts'] = () => ({ success: true, count: 2 });
+
+    await f.click('Edit', f.document.getElementById('agy-custom-models-content')!);
+    const generalPanel = f.document.getElementById('agy-adv-panel-general')!;
+    const rolesSelect = generalPanel.querySelector<HTMLSelectElement>('#agy-native-roles')!;
+    expect(rolesSelect).toBeTruthy();
+    expect(rolesSelect.value).toBe('orchestrator');
+
+    // Change nativeRoles to orchestrator + executor and select High + Max effort chips
+    rolesSelect.value = 'orchestrator,executor';
+    const chips = Array.from(f.document.querySelectorAll<HTMLButtonElement>('#agy-effort-chips .agy-effort-opt'));
+    expect(chips.map((c) => c.dataset.effort)).toContain('max');
+    chips.find((c) => c.dataset.effort === 'high')!.click();
+    chips.find((c) => c.dataset.effort === 'max')!.click();
+
+    await f.click('Save model');
+    expect(f.invoke).toHaveBeenCalledWith(
+      'storage:sync-model-efforts',
+      expect.objectContaining({
+        efforts: ['high', 'max'],
+        baseModel: expect.objectContaining({
+          nativeRoles: ['orchestrator', 'executor'],
+        }),
+      }),
+    );
+  });
+
+  it('shows live runtime defaults from storage:get-model-defaults as low-opacity placeholders without hardcoded numbers', async () => {
+    const f = await fixture();
+    f.handlers['storage:get-model-defaults'] = () => ({
+      timeoutMs: 95_000,
+      idleTimeoutMs: 25_000,
+      maxRetries: 4,
+      compactionThresholdPercent: 75,
+      nativeCheckpointThresholdTokens: 60_000,
+      circuitBreaker: { enabled: true, failureThreshold: 5, cooldownMs: 45_000 },
+    });
+    await f.click('+ Add model');
+    expect(f.input('agy-context-window').placeholder).toBe('Auto (provider default)');
+    expect(f.input('agy-max-output').placeholder).toBe('Auto (provider default)');
+    expect(f.input('agy-thinking-budget').placeholder).toBe('Provider default (none)');
+    expect(f.input('agy-compaction-threshold').placeholder).toBe('IDE default (~60K new tokens)');
+    expect(f.input('agy-timeout').placeholder).toBe('95000 (default)');
+    expect(f.input('agy-max-retries').placeholder).toBe('4 (default)');
+    expect(f.input('agy-breaker-threshold').placeholder).toBe('5 (default)');
+    expect(f.input('agy-breaker-cooldown').placeholder).toBe('45000 (default)');
+    expect(f.input('agy-fallback-models').placeholder).toBe('None (no fallback)');
+    expect((f.document.getElementById('agy-custom-headers') as HTMLTextAreaElement).placeholder).toBe('None ({})');
+    expect((f.document.getElementById('agy-extra-body') as HTMLTextAreaElement).placeholder).toBe('None ({})');
+    expect((f.document.getElementById('agy-system-prompt') as HTMLTextAreaElement).placeholder).toBe(
+      'None (uses global system prompt)',
+    );
+
+    // Entering a context window updates the compaction threshold default placeholder dynamically
+    const DomEvent = f.document.defaultView!.Event;
+    f.input('agy-context-window', '200000').dispatchEvent(new DomEvent('input'));
+    expect(f.input('agy-compaction-threshold').placeholder).toBe('75 (default)');
   });
 });

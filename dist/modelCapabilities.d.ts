@@ -1,5 +1,5 @@
-export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
-export type VariantEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type VariantEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface DetectedModelCapabilities {
     contextWindow?: number;
     maxOutputTokens?: number;

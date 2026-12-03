@@ -35,7 +35,12 @@ import { subagentRouting, SubagentRoutingError } from './subagentRouting';
 import { resolveConfiguredSubagentModel } from './subagentModels';
 import { isGoogleQuotaFailure } from './googlePoolFailover';
 import { reasoningReplayCache } from './reasoningReplay';
-import { clearConversationUsage, recordConversationUsage } from './conversationUsage';
+import { clearConversationUsage, estimatePayloadBreakdown, recordConversationUsage } from './conversationUsage';
+import { applyPromptCache, stripPromptCache } from './promptCache';
+
+export const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
+export const DEFAULT_IDLE_TIMEOUT_MS = 30_000;
+export const DEFAULT_MAX_RETRIES = 3;
 
 const circuits = new CircuitBreaker();
 export interface CompactionEvent {
@@ -88,6 +93,18 @@ function hasUsageOptOut(key: string): boolean {
   if (at === undefined) return false;
   if (Date.now() - at > USAGE_OPT_OUT_TTL_MS) {
     usageOptOut.delete(key);
+    return false;
+  }
+  return true;
+}
+
+/** Endpoints that rejected cache_control or prompt_cache_key. Same scoping and TTL as usageOptOut. */
+const cacheOptOut = new Map<string, number>();
+function hasCacheOptOut(key: string): boolean {
+  const at = cacheOptOut.get(key);
+  if (at === undefined) return false;
+  if (Date.now() - at > USAGE_OPT_OUT_TTL_MS) {
+    cacheOptOut.delete(key);
     return false;
   }
   return true;
@@ -329,7 +346,8 @@ export async function runCustomModelRequest(
   let streamStartedAt = 0;
   let firstChunkAt = 0;
   let lastChunkAt = 0;
-  const deadline = Date.now() + (primary.retryBudgetMs ?? Math.max(primary.timeout ?? 120_000, 120_000));
+  const deadline =
+    Date.now() + (primary.retryBudgetMs ?? Math.max(primary.timeout ?? DEFAULT_REQUEST_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS));
   let failure = new UpstreamError('No configured model is currently available.', 503);
   let effectiveModel = primary;
   const diagnostic = beginDiagnosticRequest({
@@ -361,6 +379,15 @@ export async function runCustomModelRequest(
         ...measured,
         ttftMs: firstChunkAt ? firstChunkAt - streamStartedAt : undefined,
         decodeMs: firstChunkAt && lastChunkAt > firstChunkAt ? lastChunkAt - firstChunkAt : undefined,
+        routeKey: `${effectiveModel.provider || ''}|${effectiveModel.apiUrl || ''}|${effectiveModel.externalModelName || effectiveModel.name || ''}`,
+        apiUrl: effectiveModel.apiUrl,
+        provider: effectiveModel.provider,
+        apiFormat: effectiveModel.apiFormat,
+        hasCacheMarkers:
+          effectiveModel.apiFormat === 'anthropic' ||
+          effectiveModel.provider === 'openrouter' ||
+          (typeof effectiveModel.apiUrl === 'string' && effectiveModel.apiUrl.toLowerCase().includes('openrouter.ai')),
+        ...estimatePayloadBreakdown(originalBody),
       });
     }
     if (measured.inputTokens === undefined && measured.outputTokens === undefined) return;
@@ -406,7 +433,7 @@ export async function runCustomModelRequest(
       try {
         if (modelIndex > 0) counts.fallbacks += 1;
         let modelFailed = false;
-        const retries = kind === 'generation-test' ? 0 : Math.min(5, Math.max(0, model.maxRetries ?? 3));
+        const retries = kind === 'generation-test' ? 0 : Math.min(5, Math.max(0, model.maxRetries ?? DEFAULT_MAX_RETRIES));
         const cloudCode = model.provider === 'google-cloudcode';
         const opencode = !cloudCode && isOpencodeEndpoint(model.apiUrl, model.provider);
         const accountCount =
@@ -528,6 +555,8 @@ export async function runCustomModelRequest(
                 isStream,
                 compactionEffort,
               );
+              if (!hasCacheOptOut(usageOptOutKey(model, format)))
+                payload = applyPromptCache(payload, effectiveModel, format);
               // OpenAI-compatible endpoints report tokens only when asked; retried without it
               // if the provider rejects the field.
               if (format === 'openai' && isStream && !hasUsageOptOut(usageOptOutKey(model, format)) && payload.stream_options === undefined)
@@ -593,10 +622,10 @@ export async function runCustomModelRequest(
                 resolve,
               );
               request.once('error', reject);
-              request.setTimeout(model.idleTimeout ?? 30_000, () => triggerTimeout('Upstream idle timeout.'));
+              request.setTimeout(model.idleTimeout ?? DEFAULT_IDLE_TIMEOUT_MS, () => triggerTimeout('Upstream idle timeout.'));
               totalTimer = setTimeout(
                 () => triggerTimeout('Upstream request timeout.'),
-                Math.min(model.timeout ?? 120_000, remaining),
+                Math.min(model.timeout ?? DEFAULT_REQUEST_TIMEOUT_MS, remaining),
               );
               signal.addEventListener('abort', abort, { once: true });
               request.end(JSON.stringify(payload));
@@ -615,6 +644,17 @@ export async function runCustomModelRequest(
                 (opencode && [401, 403].includes(status))
                   ? await boundedErrorBody(upstream)
                   : '';
+              if (
+                (status === 400 || status === 422) &&
+                !hasCacheOptOut(usageOptOutKey(model, format)) &&
+                /cache_control|prompt_cache_key/i.test(errorBody)
+              ) {
+                cacheOptOut.set(usageOptOutKey(model, format), Date.now());
+                payload = stripPromptCache(payload);
+                upstream.destroy();
+                attempt -= 1;
+                continue;
+              }
               if (
                 (status === 400 || status === 422) &&
                 !hasUsageOptOut(usageOptOutKey(model, format)) &&

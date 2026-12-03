@@ -453,5 +453,24 @@ describe('Model Health Checker & Status Signals', () => {
       expect(new Set(withEmoji.values()).size).toBe(3);
       expect(withEmoji.get('models/a')).not.toBe(withEmoji.get('models/b'));
     });
+
+    it('attaches provider name before effort suffix only when showProviderName is enabled', () => {
+      const models = [
+        { name: 'models/a', displayName: 'GLM 5 3 Flash', provider: 'custom', providerName: 'Hsec' },
+        { name: 'models/b', displayName: 'GLM 5 3 Flash (Low)', provider: 'custom', providerName: 'Hsec' },
+        { name: 'models/c', displayName: 'Already Tagged (Hsec)', provider: 'custom', providerName: 'Hsec' },
+        { name: 'models/d', displayName: 'DeepSeek R1', provider: 'nvidia' },
+      ];
+
+      const off = catalogDisplayNames(models, {}, undefined, [], false, false);
+      expect(off.get('models/a')).toBe('GLM 5 3 Flash');
+      expect(off.get('models/b')).toBe('GLM 5 3 Flash (Low)');
+
+      const on = catalogDisplayNames(models, {}, undefined, [], false, true);
+      expect(on.get('models/a')).toBe('GLM 5 3 Flash (Hsec)');
+      expect(on.get('models/b')).toBe('GLM 5 3 Flash (Hsec) (Low)');
+      expect(on.get('models/c')).toBe('Already Tagged (Hsec)');
+      expect(on.get('models/d')).toBe('DeepSeek R1 (NVIDIA)');
+    });
   });
 });

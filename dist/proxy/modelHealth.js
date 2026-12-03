@@ -14,16 +14,20 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.CONTEXT_CARD_STYLES = void 0;
 exports.recordRecentModel = recordRecentModel;
 exports.isRecentModel = isRecentModel;
 exports.getRecentModels = getRecentModels;
 exports.sortCustomModels = sortCustomModels;
+exports.isContextCardStyle = isContextCardStyle;
 exports.setDataDirectory = setDataDirectory;
 exports.getDisplaySettingsPath = getDisplaySettingsPath;
 exports.loadDisplaySettings = loadDisplaySettings;
 exports.saveDisplaySettings = saveDisplaySettings;
 exports.isStatusEmojiEnabled = isStatusEmojiEnabled;
 exports.setStatusEmojiEnabled = setStatusEmojiEnabled;
+exports.isProviderNameEnabled = isProviderNameEnabled;
+exports.setProviderNameEnabled = setProviderNameEnabled;
 exports.getHealthCachePath = getHealthCachePath;
 exports.reloadHealthCacheIfChanged = reloadHealthCacheIfChanged;
 exports.loadHealthCache = loadHealthCache;
@@ -175,6 +179,22 @@ function sortCustomModels(models) {
         return 0;
     });
 }
+exports.CONTEXT_CARD_STYLES = ['obsidian', 'hud', 'prism', 'bento', 'precision'];
+function isContextCardStyle(value) {
+    return typeof value === 'string' && exports.CONTEXT_CARD_STYLES.includes(value);
+}
+const clampCardDuration = (value) => {
+    const n = typeof value === 'number' ? value : Number(value);
+    return Number.isFinite(n) ? Math.min(2500, Math.max(250, Math.round(n))) : 1150;
+};
+const clampCardWidth = (value) => {
+    const n = typeof value === 'number' ? value : Number(value);
+    return Number.isFinite(n) ? Math.min(440, Math.max(320, Math.round(n))) : 364;
+};
+const clampHistoryBars = (value) => {
+    const n = typeof value === 'number' ? value : Number(value);
+    return Number.isFinite(n) ? Math.min(24, Math.max(8, Math.round(n))) : 14;
+};
 let cachedDisplaySettings;
 let cachedDisplaySettingsFilePath;
 let cachedDisplaySettingsMtime = -1;
@@ -198,7 +218,19 @@ function loadDisplaySettings(dataDir) {
     const filePath = getDisplaySettingsPath(dataDir);
     try {
         if (!node_fs_1.default.existsSync(filePath)) {
-            cachedDisplaySettings = { showStatusEmoji: true };
+            cachedDisplaySettings = {
+                showStatusEmoji: true,
+                showProviderName: false,
+                contextCardStyle: 'obsidian',
+                contextCardAnimateOnOpen: true,
+                contextCardAnimDurationMs: 1150,
+                contextCardWidth: 364,
+                contextCardShowHistory: true,
+                contextCardShowSparkline: true,
+                contextCardShowSession: true,
+                contextCardShowCost: true,
+                contextCardHistoryBars: 14,
+            };
             cachedDisplaySettingsFilePath = filePath;
             cachedDisplaySettingsMtime = -1;
             cachedDisplaySettingsSize = -1;
@@ -215,6 +247,16 @@ function loadDisplaySettings(dataDir) {
         const parsed = JSON.parse(raw);
         cachedDisplaySettings = {
             showStatusEmoji: typeof parsed.showStatusEmoji === 'boolean' ? parsed.showStatusEmoji : true,
+            showProviderName: typeof parsed.showProviderName === 'boolean' ? parsed.showProviderName : false,
+            contextCardStyle: isContextCardStyle(parsed.contextCardStyle) ? parsed.contextCardStyle : 'obsidian',
+            contextCardAnimateOnOpen: typeof parsed.contextCardAnimateOnOpen === 'boolean' ? parsed.contextCardAnimateOnOpen : true,
+            contextCardAnimDurationMs: clampCardDuration(parsed.contextCardAnimDurationMs),
+            contextCardWidth: clampCardWidth(parsed.contextCardWidth),
+            contextCardShowHistory: typeof parsed.contextCardShowHistory === 'boolean' ? parsed.contextCardShowHistory : true,
+            contextCardShowSparkline: typeof parsed.contextCardShowSparkline === 'boolean' ? parsed.contextCardShowSparkline : true,
+            contextCardShowSession: typeof parsed.contextCardShowSession === 'boolean' ? parsed.contextCardShowSession : true,
+            contextCardShowCost: typeof parsed.contextCardShowCost === 'boolean' ? parsed.contextCardShowCost : true,
+            contextCardHistoryBars: clampHistoryBars(parsed.contextCardHistoryBars),
         };
         cachedDisplaySettingsFilePath = filePath;
         cachedDisplaySettingsMtime = stat.mtimeMs;
@@ -222,7 +264,19 @@ function loadDisplaySettings(dataDir) {
         return cachedDisplaySettings;
     }
     catch (err) {
-        cachedDisplaySettings = { showStatusEmoji: true };
+        cachedDisplaySettings = {
+            showStatusEmoji: true,
+            showProviderName: false,
+            contextCardStyle: 'obsidian',
+            contextCardAnimateOnOpen: true,
+            contextCardAnimDurationMs: 1150,
+            contextCardWidth: 364,
+            contextCardShowHistory: true,
+            contextCardShowSparkline: true,
+            contextCardShowSession: true,
+            contextCardShowCost: true,
+            contextCardHistoryBars: 14,
+        };
         cachedDisplaySettingsFilePath = filePath;
         cachedDisplaySettingsMtime = -1;
         cachedDisplaySettingsSize = -1;
@@ -234,6 +288,16 @@ function saveDisplaySettings(settings, dataDir) {
     try {
         const payload = {
             showStatusEmoji: settings.showStatusEmoji !== false,
+            showProviderName: settings.showProviderName === true,
+            contextCardStyle: isContextCardStyle(settings.contextCardStyle) ? settings.contextCardStyle : 'obsidian',
+            contextCardAnimateOnOpen: settings.contextCardAnimateOnOpen !== false,
+            contextCardAnimDurationMs: clampCardDuration(settings.contextCardAnimDurationMs),
+            contextCardWidth: clampCardWidth(settings.contextCardWidth),
+            contextCardShowHistory: settings.contextCardShowHistory !== false,
+            contextCardShowSparkline: settings.contextCardShowSparkline !== false,
+            contextCardShowSession: settings.contextCardShowSession !== false,
+            contextCardShowCost: settings.contextCardShowCost !== false,
+            contextCardHistoryBars: clampHistoryBars(settings.contextCardHistoryBars),
         };
         writeJsonFileAtomicSync(filePath, payload);
         cachedDisplaySettings = payload;
@@ -256,7 +320,15 @@ function isStatusEmojiEnabled(dataDir) {
     return loadDisplaySettings(dataDir).showStatusEmoji;
 }
 function setStatusEmojiEnabled(enabled, dataDir) {
-    saveDisplaySettings({ showStatusEmoji: enabled }, dataDir);
+    const current = loadDisplaySettings(dataDir);
+    saveDisplaySettings({ ...current, showStatusEmoji: enabled }, dataDir);
+}
+function isProviderNameEnabled(dataDir) {
+    return loadDisplaySettings(dataDir).showProviderName === true;
+}
+function setProviderNameEnabled(enabled, dataDir) {
+    const current = loadDisplaySettings(dataDir);
+    saveDisplaySettings({ ...current, showProviderName: enabled }, dataDir);
 }
 function getHealthCachePath(dataDir) {
     const base = dataDir || currentDataDirectory || node_path_1.default.join(node_os_1.default.homedir(), '.gemini', 'antigravity');

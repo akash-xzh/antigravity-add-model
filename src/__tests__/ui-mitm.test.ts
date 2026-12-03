@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCustomProviderMap, patchMainJsModelSelector } from '../proxy/uiMitm';
+import { buildCustomProviderMap, inferCustomProviderName, patchMainJsModelSelector } from '../proxy/uiMitm';
 import type { CustomModel } from '../proxy';
 
 describe('UI MITM Model Selector Patcher', () => {
@@ -232,5 +232,30 @@ describe('UI MITM Model Selector Patcher', () => {
     for (const eff of effects) eff();
     await new Promise((r) => setTimeout(r, 0));
     expect(refreshCount).toBe(0);
+  });
+
+  it('recognizes (Max) as an effort suffix in provider map normalization and patched effort grouping', () => {
+    const map = buildCustomProviderMap([
+      {
+        name: 'models/meta-muse-max',
+        displayName: 'Meta Muse (Max)',
+        provider: 'custom',
+        providerName: 'Meta',
+        apiUrl: 'https://api.example/v1',
+        externalModelName: 'meta-muse',
+      },
+    ]);
+    expect(map['meta muse']).toEqual({ providerName: 'Meta' });
+    expect(inferCustomProviderName({ name: 'models/m', displayName: 'Meta Muse (Max)', provider: 'custom' })).toBe('custom');
+
+    const sampleMainJs = `
+      var h0c=({model:a})=>{return D.createElement(GW,{title:y.base},D.createElement(HW,{selected:A,disabled:v,onDesktopClick:()=>{}},D.createElement("span",{"data-testid":"model-selector-effort-group","data-model-base":y.base},y.base)),D.createElement(yW,{side:"right",align:"start",className:"min-w-40"},null));return D.createElement(zW,{"data-testid":"model-selector-item","data-model-label":a.label,selected:t,disabled:v,onClick:()=>{}},null);};
+      var i0c=({group:a})=>D.createElement("div",{className:"flex flex-col gap-px"},a.options.map(b=>D.createElement(h0c,{key:b.label,model:b})));
+      var j0c=()=>{var {groups:a,refreshModels:b,customModels:c,onAddCustomModel:d,onEditCustomModel:f,showCustomModelHeader:g,bestOfNConfig:h,isModelListLoading:k}=p6(),{scrollRef:l,overflow:m,onScroll:n}=tA(),p=h?.isBestOfNEnabled??!1;if(k)return D.createElement(g0c,{refreshModels:b});var q=a.some(t=>t.options.length>0);p=D.createElement(D.Fragment,null,D.createElement("div",{"data-testid":"model-selector-header",className:"text-sm px-2 pb-1 text-muted-foreground font-medium"},p?"Best of N Models":"Model"),q?a.map(t=>t.options.length>0&&D.createElement(i0c,{key:t.groupName,group:t})):D.createElement("div",{"data-testid":"model-selector-empty",className:"flex flex-col items-center gap-3 px-2 py-4"},D.createElement("span",{className:"text-sm opacity-50"},"No models available"),D.createElement(f0c,{refreshModels:b})),g&&D.createElement(e0c,{customModels:c,onAddCustomModel:d,onEditCustomModel:f}));return D.createElement("div",{className:"relative flex flex-col flex-grow min-h-0"},D.createElement("div",{ref:l,onScroll:n,className:"flex flex-col flex-grow min-h-0 pt-0 overflow-y-auto overscroll-y-none pb-1 gap-px scrollbar-none"},p),m.top&&D.createElement("div",{"aria-hidden":"true",className:"bg-gradient-to-b pointer-events-none absolute top-0 left-0 right-0 h-6 from-card to-transparent"}),m.bottom&&D.createElement("div",{"aria-hidden":"true",className:"bg-gradient-to-t pointer-events-none absolute bottom-0 left-0 right-0 h-6 from-card to-transparent"}))};
+    `;
+    const patched = patchMainJsModelSelector(sampleMainJs, 50999, map);
+    expect(patched.patched).toBe(true);
+    expect(patched.code).toContain('low|medium|high|xhigh|minimal|extra|max');
+    expect(patched.code).toContain('max:6');
   });
 });

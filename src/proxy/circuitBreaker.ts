@@ -1,3 +1,7 @@
+export const DEFAULT_CIRCUIT_BREAKER_ENABLED = true;
+export const DEFAULT_CIRCUIT_BREAKER_FAILURE_THRESHOLD = 3;
+export const DEFAULT_CIRCUIT_BREAKER_COOLDOWN_MS = 30_000;
+
 export interface CircuitBreakerOptions {
   enabled?: boolean;
   failureThreshold?: number;
@@ -18,7 +22,7 @@ export class CircuitBreaker {
     if (options.enabled === false) return true;
     const state = this.states.get(key);
     if (!state || state.openedAt === undefined) return true;
-    if (state.probing || this.now() - state.openedAt < (options.cooldownMs ?? 30_000)) return false;
+    if (state.probing || this.now() - state.openedAt < (options.cooldownMs ?? DEFAULT_CIRCUIT_BREAKER_COOLDOWN_MS)) return false;
     state.probing = true;
     return true;
   }
@@ -31,7 +35,7 @@ export class CircuitBreaker {
     if (options.enabled === false) return;
     const state = this.states.get(key) || { failures: 0, probing: false };
     state.failures += 1;
-    if (state.probing || state.failures >= (options.failureThreshold ?? 3)) state.openedAt = this.now();
+    if (state.probing || state.failures >= (options.failureThreshold ?? DEFAULT_CIRCUIT_BREAKER_FAILURE_THRESHOLD)) state.openedAt = this.now();
     state.probing = false;
     this.states.set(key, state);
   }

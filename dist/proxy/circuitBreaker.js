@@ -1,6 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CircuitBreaker = void 0;
+exports.CircuitBreaker = exports.DEFAULT_CIRCUIT_BREAKER_COOLDOWN_MS = exports.DEFAULT_CIRCUIT_BREAKER_FAILURE_THRESHOLD = exports.DEFAULT_CIRCUIT_BREAKER_ENABLED = void 0;
+exports.DEFAULT_CIRCUIT_BREAKER_ENABLED = true;
+exports.DEFAULT_CIRCUIT_BREAKER_FAILURE_THRESHOLD = 3;
+exports.DEFAULT_CIRCUIT_BREAKER_COOLDOWN_MS = 30000;
 /** One half-open probe per model; other callers use their configured fallback. */
 class CircuitBreaker {
     constructor(now = Date.now) {
@@ -13,7 +16,7 @@ class CircuitBreaker {
         const state = this.states.get(key);
         if (!state || state.openedAt === undefined)
             return true;
-        if (state.probing || this.now() - state.openedAt < (options.cooldownMs ?? 30000))
+        if (state.probing || this.now() - state.openedAt < (options.cooldownMs ?? exports.DEFAULT_CIRCUIT_BREAKER_COOLDOWN_MS))
             return false;
         state.probing = true;
         return true;
@@ -26,7 +29,7 @@ class CircuitBreaker {
             return;
         const state = this.states.get(key) || { failures: 0, probing: false };
         state.failures += 1;
-        if (state.probing || state.failures >= (options.failureThreshold ?? 3))
+        if (state.probing || state.failures >= (options.failureThreshold ?? exports.DEFAULT_CIRCUIT_BREAKER_FAILURE_THRESHOLD))
             state.openedAt = this.now();
         state.probing = false;
         this.states.set(key, state);

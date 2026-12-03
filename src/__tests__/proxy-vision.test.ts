@@ -93,7 +93,7 @@ async function fixture(models: CustomModel[]) {
     './proxy/customRequest': customRequest,
     './modelStore': modelStore,
     './schemaValidator': schemaValidator,
-    './cryptoStore': { decryptModels: (value: unknown) => value },
+    './cryptoStore': { decryptModels: (value: unknown) => value, removePlaintextBackup: () => false },
     './proxy/loopbackSecurity': loopbackSecurity,
     './proxy/listen': {
       getRequiredProxyPort: () => undefined,
@@ -227,7 +227,7 @@ describe('images through the desktop HTTP proxy', () => {
             embedded,
             embedded,
             remote,
-            { type: 'text', text: 'Describe the difference' },
+            format === 'openai' ? { type: 'text', text: 'Describe the difference' } : { type: 'text', text: 'Describe the difference', cache_control: { type: 'ephemeral' } },
           ],
         },
       ]);

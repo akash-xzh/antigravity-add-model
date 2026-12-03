@@ -61,14 +61,36 @@ export function recordNativeLimits(catalog: unknown): void {
   if (dirty) flush();
 }
 
-/** Exact model, name or slug; an effort suffix such as "(Medium)" is ignored. */
+const EFFORT_SUFFIX_RE =
+  /(?:\s*\(\s*(?:minimal|low|medium|high|extra\s*high|xhigh|extra|max)\s*\)|\s+(?:minimal|low|medium|high|extra\s*high|xhigh|extra|max))\s*$/i;
+const CONCAT_EFFORT_KEY_RE = /(?:extrahigh|xhigh|minimal|medium|low|high|extra|max)$/;
+
+/** Exact model, name or slug; parenthesized or bare effort suffixes (e.g. "Extra High", "(Medium)", "XHigh") are normalized/ignored. */
 export function findNativeLimit(name: unknown): number | undefined {
   if (typeof name !== 'string') return undefined;
-  const id = key(name);
+  const cleaned = name.replace(/^[🟢🔴⚪🟡⭐\s•·|-]+(?:\[[^\]]+\]\s*)?[•·|-]?\s*/u, '').trim();
+  const id = key(cleaned);
+  if (!id) return undefined;
   const direct = limits.get(id);
   if (direct) return direct;
-  const bare = key(name.replace(/\s*\((?:minimal|low|medium|high|xhigh|extra)\)\s*$/i, ''));
-  return bare && bare !== id ? limits.get(bare) : undefined;
+  // Antigravity's model-selector-trigger renders `xhigh` as "Extra High" (or concatenated "ExtraHigh"),
+  // while catalog slugs store `xhigh`.
+  if (id.endsWith('extrahigh')) {
+    const asXHigh = limits.get(id.slice(0, -'extrahigh'.length) + 'xhigh');
+    if (asXHigh) return asXHigh;
+  }
+  const stripped = cleaned.replace(EFFORT_SUFFIX_RE, '').trim();
+  const bare = key(stripped);
+  if (bare && bare !== id) {
+    const bareHit = limits.get(bare);
+    if (bareHit) return bareHit;
+  }
+  const concatBare = id.replace(CONCAT_EFFORT_KEY_RE, '');
+  if (concatBare && concatBare !== id) {
+    const concatHit = limits.get(concatBare);
+    if (concatHit) return concatHit;
+  }
+  return undefined;
 }
 
 export function nativeLimitsPath(dataDirectory: string): string {

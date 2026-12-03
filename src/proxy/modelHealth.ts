@@ -160,9 +160,40 @@ export function sortCustomModels<T extends { name: string }>(models: T[]): T[] {
   });
 }
 
+export type ContextCardStyle = 'obsidian' | 'hud' | 'prism' | 'bento' | 'precision';
+
+export const CONTEXT_CARD_STYLES: readonly ContextCardStyle[] = ['obsidian', 'hud', 'prism', 'bento', 'precision'];
+
+export function isContextCardStyle(value: unknown): value is ContextCardStyle {
+  return typeof value === 'string' && (CONTEXT_CARD_STYLES as readonly string[]).includes(value);
+}
+
 export interface ModelDisplaySettings {
   showStatusEmoji: boolean;
+  showProviderName?: boolean;
+  contextCardStyle?: ContextCardStyle;
+  contextCardAnimateOnOpen?: boolean;
+  contextCardAnimDurationMs?: number;
+  contextCardWidth?: number;
+  contextCardShowHistory?: boolean;
+  contextCardShowSparkline?: boolean;
+  contextCardShowSession?: boolean;
+  contextCardShowCost?: boolean;
+  contextCardHistoryBars?: number;
 }
+
+const clampCardDuration = (value: unknown): number => {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? Math.min(2500, Math.max(250, Math.round(n))) : 1150;
+};
+const clampCardWidth = (value: unknown): number => {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? Math.min(440, Math.max(320, Math.round(n))) : 364;
+};
+const clampHistoryBars = (value: unknown): number => {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? Math.min(24, Math.max(8, Math.round(n))) : 14;
+};
 
 let cachedDisplaySettings: ModelDisplaySettings | undefined;
 let cachedDisplaySettingsFilePath: string | undefined;
@@ -190,7 +221,19 @@ export function loadDisplaySettings(dataDir?: string): ModelDisplaySettings {
   const filePath = getDisplaySettingsPath(dataDir);
   try {
     if (!fs.existsSync(filePath)) {
-      cachedDisplaySettings = { showStatusEmoji: true };
+      cachedDisplaySettings = {
+        showStatusEmoji: true,
+        showProviderName: false,
+        contextCardStyle: 'obsidian',
+        contextCardAnimateOnOpen: true,
+        contextCardAnimDurationMs: 1150,
+        contextCardWidth: 364,
+        contextCardShowHistory: true,
+        contextCardShowSparkline: true,
+        contextCardShowSession: true,
+        contextCardShowCost: true,
+        contextCardHistoryBars: 14,
+      };
       cachedDisplaySettingsFilePath = filePath;
       cachedDisplaySettingsMtime = -1;
       cachedDisplaySettingsSize = -1;
@@ -209,13 +252,37 @@ export function loadDisplaySettings(dataDir?: string): ModelDisplaySettings {
     const parsed = JSON.parse(raw);
     cachedDisplaySettings = {
       showStatusEmoji: typeof parsed.showStatusEmoji === 'boolean' ? parsed.showStatusEmoji : true,
+      showProviderName: typeof parsed.showProviderName === 'boolean' ? parsed.showProviderName : false,
+      contextCardStyle: isContextCardStyle(parsed.contextCardStyle) ? parsed.contextCardStyle : 'obsidian',
+      contextCardAnimateOnOpen:
+        typeof parsed.contextCardAnimateOnOpen === 'boolean' ? parsed.contextCardAnimateOnOpen : true,
+      contextCardAnimDurationMs: clampCardDuration(parsed.contextCardAnimDurationMs),
+      contextCardWidth: clampCardWidth(parsed.contextCardWidth),
+      contextCardShowHistory: typeof parsed.contextCardShowHistory === 'boolean' ? parsed.contextCardShowHistory : true,
+      contextCardShowSparkline:
+        typeof parsed.contextCardShowSparkline === 'boolean' ? parsed.contextCardShowSparkline : true,
+      contextCardShowSession: typeof parsed.contextCardShowSession === 'boolean' ? parsed.contextCardShowSession : true,
+      contextCardShowCost: typeof parsed.contextCardShowCost === 'boolean' ? parsed.contextCardShowCost : true,
+      contextCardHistoryBars: clampHistoryBars(parsed.contextCardHistoryBars),
     };
     cachedDisplaySettingsFilePath = filePath;
     cachedDisplaySettingsMtime = stat.mtimeMs;
     cachedDisplaySettingsSize = stat.size;
     return cachedDisplaySettings;
   } catch (err) {
-    cachedDisplaySettings = { showStatusEmoji: true };
+    cachedDisplaySettings = {
+      showStatusEmoji: true,
+      showProviderName: false,
+      contextCardStyle: 'obsidian',
+      contextCardAnimateOnOpen: true,
+      contextCardAnimDurationMs: 1150,
+      contextCardWidth: 364,
+      contextCardShowHistory: true,
+      contextCardShowSparkline: true,
+      contextCardShowSession: true,
+      contextCardShowCost: true,
+      contextCardHistoryBars: 14,
+    };
     cachedDisplaySettingsFilePath = filePath;
     cachedDisplaySettingsMtime = -1;
     cachedDisplaySettingsSize = -1;
@@ -228,6 +295,16 @@ export function saveDisplaySettings(settings: ModelDisplaySettings, dataDir?: st
   try {
     const payload: ModelDisplaySettings = {
       showStatusEmoji: settings.showStatusEmoji !== false,
+      showProviderName: settings.showProviderName === true,
+      contextCardStyle: isContextCardStyle(settings.contextCardStyle) ? settings.contextCardStyle : 'obsidian',
+      contextCardAnimateOnOpen: settings.contextCardAnimateOnOpen !== false,
+      contextCardAnimDurationMs: clampCardDuration(settings.contextCardAnimDurationMs),
+      contextCardWidth: clampCardWidth(settings.contextCardWidth),
+      contextCardShowHistory: settings.contextCardShowHistory !== false,
+      contextCardShowSparkline: settings.contextCardShowSparkline !== false,
+      contextCardShowSession: settings.contextCardShowSession !== false,
+      contextCardShowCost: settings.contextCardShowCost !== false,
+      contextCardHistoryBars: clampHistoryBars(settings.contextCardHistoryBars),
     };
     writeJsonFileAtomicSync(filePath, payload);
     cachedDisplaySettings = payload;
@@ -250,7 +327,17 @@ export function isStatusEmojiEnabled(dataDir?: string): boolean {
 }
 
 export function setStatusEmojiEnabled(enabled: boolean, dataDir?: string): void {
-  saveDisplaySettings({ showStatusEmoji: enabled }, dataDir);
+  const current = loadDisplaySettings(dataDir);
+  saveDisplaySettings({ ...current, showStatusEmoji: enabled }, dataDir);
+}
+
+export function isProviderNameEnabled(dataDir?: string): boolean {
+  return loadDisplaySettings(dataDir).showProviderName === true;
+}
+
+export function setProviderNameEnabled(enabled: boolean, dataDir?: string): void {
+  const current = loadDisplaySettings(dataDir);
+  saveDisplaySettings({ ...current, showProviderName: enabled }, dataDir);
 }
 
 export function getHealthCachePath(dataDir?: string): string {

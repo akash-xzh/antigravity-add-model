@@ -26,8 +26,24 @@ async function fixture(html = composer, route = `/c/${idA}`) {
   windows.push(dom);
   await new Promise<void>((done) => dom.window.addEventListener('DOMContentLoaded', () => done(), { once: true }));
   const requests: { payload: any; resolve: (value: any) => void }[] = [];
+  const savedSettings: Record<string, unknown>[] = [];
+  let displaySettings: Record<string, unknown> = {
+    showStatusEmoji: true,
+    contextCardStyle: 'obsidian',
+    contextCardAnimateOnOpen: true,
+    contextCardShowHistory: true,
+    contextCardShowSparkline: true,
+    contextCardShowSession: true,
+  };
   const invoke = vi.fn((channel: string, payload?: unknown) => {
     if (channel === 'storage:get-custom-models') return Promise.resolve([]);
+    if (channel === 'storage:get-display-settings') return Promise.resolve({ ...displaySettings });
+    if (channel === 'storage:save-display-settings') {
+      const patch = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
+      displaySettings = { ...displaySettings, ...patch };
+      savedSettings.push(patch);
+      return Promise.resolve({ success: true, ...displaySettings });
+    }
     if (channel === 'storage:get-chat-context-usage') return new Promise((resolve) => requests.push({ payload, resolve }));
     throw new Error(`Unexpected IPC ${channel}`);
   });
@@ -40,7 +56,14 @@ async function fixture(html = composer, route = `/c/${idA}`) {
   runInContext(preload, dom.getInternalVMContext());
   dom.window.dispatchEvent(new dom.window.Event('DOMContentLoaded'));
   await settle();
-  return { dom, requests, invoke, ring: () => dom.window.document.querySelector<HTMLButtonElement>('[data-agy-context-ring]')! };
+  return {
+    dom,
+    requests,
+    invoke,
+    savedSettings,
+    ring: () => dom.window.document.querySelector<HTMLButtonElement>('[data-agy-context-ring]')!,
+    aria: () => dom.window.document.querySelector<HTMLButtonElement>('[data-agy-context-ring]')!.getAttribute('aria-label') || '',
+  };
 }
 describe('reactive context ring', () => {
   it('mounts after native renderer hydration and identifies estimates honestly', async () => {
@@ -50,9 +73,10 @@ describe('reactive context ring', () => {
     await vi.waitFor(() => expect(f.requests).toHaveLength(1));
     f.requests[0].resolve({ conversationId: idA, source: 'estimated', currentTokens: 1234, maxTokens: 85000, limitSource: 'configured' });
     await settle();
-    expect(f.ring().title).toContain('Visible transcript estimate: ~1,234 tokens');
-    expect(f.ring().title).toContain('85,000 context limit (configured)');
-    expect(f.ring().title).toContain('actual usage can be higher');
+    expect(f.ring().title).toBe('');
+    expect(f.aria()).toContain('Visible transcript estimate: ~1,234 tokens');
+    expect(f.aria()).toContain('85,000 context limit (configured)');
+    expect(f.aria()).toContain('actual usage can be higher');
     expect(f.ring().textContent).toBe('~1.2K / 85.0K');
   });
 
@@ -73,10 +97,10 @@ describe('reactive context ring', () => {
     await settle();
     expect(f.requests).toHaveLength(2);
     expect(f.requests[1].payload.conversationId).toBe(idB);
-    expect(f.ring().title).not.toContain('110,000');
+    expect(f.aria()).not.toContain('110,000');
     f.requests[1].resolve({ conversationId: idB, source: 'estimated', currentTokens: 200 });
     await settle();
-    expect(f.ring().title).toContain('~200 tokens');
+    expect(f.aria()).toContain('~200 tokens');
   });
 
   it('rejects an old model limit when switching models during a request', async () => {
@@ -86,10 +110,10 @@ describe('reactive context ring', () => {
     f.requests[0].resolve({ conversationId: idA, source: 'estimated', currentTokens: 500, maxTokens: 999999 });
     await settle();
     expect(f.requests[1].payload.modelName).toBe('Different model');
-    expect(f.ring().title).not.toContain('999,999');
+    expect(f.aria()).not.toContain('999,999');
     f.requests[1].resolve({ conversationId: idA, source: 'estimated', currentTokens: 500, maxTokens: 42000, limitSource: 'configured' });
     await settle();
-    expect(f.ring().title).toContain('42,000');
+    expect(f.aria()).toContain('42,000');
   });
 
   it('never treats arbitrary React UUIDs or last-used storage as the open conversation', async () => {
@@ -101,7 +125,7 @@ describe('reactive context ring', () => {
     await settle();
     expect(f.requests).toHaveLength(1);
     expect(f.requests[0].payload.conversationId).toBeUndefined();
-    expect(f.ring().title).toContain('could not be identified');
+    expect(f.aria()).toContain('could not be identified');
     f.requests[0].resolve({ conversationId: '', source: 'unavailable' });
     await settle();
     // The focus refresh was queued behind the initial request.
@@ -174,8 +198,8 @@ describe('reactive context ring', () => {
     f.requests[0].resolve({ conversationId: idA, source: 'estimated', currentTokens: 90000 });
     await settle();
     expect(f.dom.window.document.querySelectorAll('[data-agy-context-ring]')).toHaveLength(1);
-    expect(f.ring().title).toContain('~200 tokens');
-    expect(f.ring().title).not.toContain('90,000');
+    expect(f.aria()).toContain('~200 tokens');
+    expect(f.aria()).not.toContain('90,000');
   });
 
   it('shows real usage, overhead, compaction countdown and cache hits in the popover', async () => {
@@ -205,14 +229,17 @@ describe('reactive context ring', () => {
     await settle();
     expect(f.ring().textContent).toBe('94.5K / 200K');
     expect(f.ring().dataset.agyContextSource).toBe('actual');
-    expect(f.ring().title).toContain('Actual context: 94,466 tokens');
-    expect(f.ring().title).toContain('90,424 tokens for system prompt, tools and images');
+    expect(f.ring().title).toBe('');
+    expect(f.aria()).toContain('Actual context: 94,466 tokens');
+    expect(f.aria()).toContain('90,424 tokens for system prompt, tools and images');
     f.ring().dispatchEvent(new f.dom.window.Event('pointerenter'));
-    const pop = f.dom.window.document.querySelector('.agy-ctx-popover');
-    expect(pop?.textContent).toContain('94,466 / 200,000 (47.2%)');
+    const pop = f.dom.window.document.querySelector<HTMLElement>('.agy-ctx-popover');
+    expect(pop?.dataset.cardStyle).toBe('obsidian');
+    expect(pop?.dataset.animate).toBe('true');
+    expect(pop?.textContent).toContain('94,466/200,000(47.2%)');
     expect(pop?.textContent).toContain('Auto-compact (80%)');
     expect(pop?.textContent).toContain('65.5K left · ~6 turns');
-    expect(pop?.textContent).toContain('Tools, files & system90.4K');
+    expect(pop?.textContent).toContain('System · Tools90.4K');
     expect(pop?.textContent).toContain('90.4K cached (96%)');
     expect(pop?.textContent).toContain('1.3M in · 41.3K out');
     expect(pop?.textContent).not.toContain('Real provider usage');
@@ -253,8 +280,8 @@ describe('reactive context ring', () => {
     });
     await settle();
     expect(f.ring().textContent).toBe('94.5K / 1.0M · 48 t/s');
-    expect(f.ring().title).toContain('model catalog');
-    expect(f.ring().title).toContain('last generation 48 t/s (first token 1.20s)');
+    expect(f.aria()).toContain('model catalog');
+    expect(f.aria()).toContain('last generation 48 t/s (first token 1.20s)');
     f.ring().dispatchEvent(new f.dom.window.Event('pointerenter'));
     const pop = f.dom.window.document.querySelector('.agy-ctx-popover');
     expect(pop?.textContent).toContain('Speed48 t/s · 1.20s TTFT');
@@ -282,9 +309,185 @@ describe('reactive context ring', () => {
     });
     await settle();
     expect(f.dom.window.document.querySelector('.agy-ctx-popover')).toBe(pop);
-    expect(pop?.textContent).toContain('500,000 / 200,000 (250.0%)');
+    expect(pop?.textContent).toContain('500,000/200,000(250.0%)');
     const fill = pop?.querySelector<HTMLElement>('.agy-ctx-pop-fill');
     expect(fill?.style.width).toMatch(/^100(\.0)?%$/);
     f.ring().dispatchEvent(new f.dom.window.Event('pointerleave'));
+  });
+
+  it('switches across all 5 unique animated card designs via in-card settings and persists preferences', async () => {
+    const f = await fixture();
+    f.requests[0].resolve({
+      conversationId: idA,
+      source: 'actual',
+      actualTokens: 227_058,
+      actualInputTokens: 2_200,
+      actualCachedTokens: 224_858,
+      actualOutputTokens: 772,
+      currentTokens: 144_400,
+      overheadTokens: 82_658,
+      sessionInputTokens: 445_600_000,
+      sessionOutputTokens: 1_300_000,
+      turns: 137,
+      compactions: 12,
+      maxTokens: 1_048_576,
+      limitSource: 'native-catalog',
+      compactionSource: 'ide',
+      tokensPerSecond: 134,
+      ttftMs: 7400,
+      turnHistory: [40_000, 90_000, 150_000, 227_058],
+      speedHistory: [98, 118, 134],
+    });
+    await settle();
+
+    // Click pill to pin card open
+    f.ring().click();
+    const pop = f.dom.window.document.querySelector<HTMLElement>('.agy-ctx-popover')!;
+    expect(pop.dataset.cardStyle).toBe('obsidian');
+    expect(pop.querySelector('.agy-ctx-obs-ring-svg')).toBeTruthy();
+
+    // Open in-card settings and switch to each of the 4 additional unique designs
+    const cases: Array<[string, string]> = [
+      ['hud', '.agy-ctx-hud-gauge-svg'],
+      ['prism', '.agy-ctx-prism-bar-track'],
+      ['bento', '.agy-ctx-bento-liquid'],
+      ['precision', '.agy-ctx-prec-ruler'],
+    ];
+    for (const [styleId, selector] of cases) {
+      pop.querySelector<HTMLButtonElement>('[data-agy-action="settings"]')!.click();
+      expect(pop.dataset.settingsOpen).toBe('true');
+      pop.querySelector<HTMLButtonElement>(`[data-agy-pick-style="${styleId}"]`)!.click();
+      expect(pop.dataset.settingsOpen).toBeUndefined();
+      expect(pop.dataset.cardStyle).toBe(styleId);
+      expect(pop.dataset.animate).toBe('true');
+      expect(pop.querySelector(selector)).toBeTruthy();
+      expect(pop.querySelectorAll('[data-count-to]').length).toBeGreaterThanOrEqual(6);
+      expect(pop.querySelectorAll('.agy-ctx-num-slot[data-count-final]').length).toBeGreaterThanOrEqual(6);
+    }
+    expect(f.savedSettings.map((s) => s.contextCardStyle)).toEqual(['hud', 'prism', 'bento', 'precision']);
+
+    // Animation duration slider and card width buttons persist without re-animating on background refresh
+    pop.querySelector<HTMLButtonElement>('[data-agy-action="settings"]')!.click();
+    const range = pop.querySelector<HTMLInputElement>('input[data-agy-setting="animDurationMs"]')!;
+    range.value = '1400';
+    range.dispatchEvent(new f.dom.window.Event('change', { bubbles: true }));
+    pop.querySelector<HTMLButtonElement>('[data-agy-pick-width="392"]')!.click();
+    expect(pop.style.width).toBe('392px');
+    expect(f.savedSettings.some((s) => s.contextCardAnimDurationMs === 1400)).toBe(true);
+    expect(f.savedSettings.some((s) => s.contextCardWidth === 392)).toBe(true);
+
+    // Background data update while card is open must NOT re-trigger data-animate="true"
+    pop.querySelector<HTMLButtonElement>('[data-agy-action="settings-back"]')!.click();
+    expect(pop.dataset.animate).toBe('true');
+    f.dom.window.dispatchEvent(new f.dom.window.Event('focus'));
+    await settle();
+    f.requests.at(-1)!.resolve({
+      conversationId: idA,
+      source: 'actual',
+      actualTokens: 230_000,
+      actualInputTokens: 2_500,
+      actualCachedTokens: 227_500,
+      actualOutputTokens: 800,
+      currentTokens: 146_000,
+      overheadTokens: 84_000,
+      maxTokens: 1_048_576,
+      limitSource: 'native-catalog',
+    });
+    await settle();
+    expect(pop.dataset.animate).toBeUndefined();
+  });
+
+  it('shows token cost and hides it when Show token cost is toggled off in settings', async () => {
+    const f = await fixture();
+    f.requests[0].resolve({
+      conversationId: idA,
+      source: 'actual',
+      actualTokens: 120_000,
+      actualInputTokens: 20_000,
+      actualCachedTokens: 100_000,
+      actualOutputTokens: 1_000,
+      sessionInputTokens: 20_000,
+      sessionCachedTokens: 100_000,
+      sessionOutputTokens: 1_000,
+      turns: 2,
+      compactions: 0,
+      maxTokens: 128_000,
+      limitSource: 'configured',
+      tokenCost: {
+        modelKey: 'deepseek-v3.2',
+        sessionCostUsd: 0.0412,
+        lastTurnCostUsd: 0.0123,
+        cacheSavedUsd: 0.38,
+      },
+    });
+    await settle();
+
+    f.ring().click();
+    const pop = f.dom.window.document.querySelector<HTMLElement>('.agy-ctx-popover')!;
+    expect(pop.textContent).toContain('Token cost');
+    expect(pop.textContent).toContain('$0.0412 · saved $0.38');
+
+    pop.querySelector<HTMLButtonElement>('[data-agy-action="settings"]')!.click();
+    const costToggle = pop.querySelector<HTMLInputElement>('input[data-agy-setting="showCost"]')!;
+    expect(costToggle.checked).toBe(true);
+    costToggle.checked = false;
+    costToggle.dispatchEvent(new f.dom.window.Event('change', { bubbles: true }));
+    expect(f.savedSettings.some((s) => s.contextCardShowCost === false)).toBe(true);
+
+    pop.querySelector<HTMLButtonElement>('[data-agy-action="settings-back"]')!.click();
+    expect(pop.textContent).not.toContain('Token cost');
+  });
+
+  it('shows Flame Cache live and Snowflake Cache cold badges with explanatory tooltips', async () => {
+    const f = await fixture();
+    const warmUntil = Date.now() + 4 * 60_000 + 30_000;
+    f.requests[0].resolve({
+      conversationId: idA,
+      source: 'actual',
+      actualTokens: 100_000,
+      actualInputTokens: 5_000,
+      actualCachedTokens: 95_000,
+      actualOutputTokens: 500,
+      maxTokens: 200_000,
+      limitSource: 'configured',
+      promptCacheWarmUntil: warmUntil,
+    });
+    await settle();
+
+    // Composer pill shows live flame indicator
+    expect(f.ring().querySelector('.agy-ctx-ring-cache-ico[data-cache-state="live"]')).toBeTruthy();
+
+    f.ring().click();
+    const pop = f.dom.window.document.querySelector<HTMLElement>('.agy-ctx-popover')!;
+    const livePill = pop.querySelector<HTMLElement>('.agy-ctx-cache-pill[data-cache-state="live"]');
+    expect(livePill).toBeTruthy();
+    expect(livePill?.textContent).toContain('Cache live · 4m');
+    expect(livePill?.querySelector('.agy-ctx-cache-tip')?.textContent).toContain(
+      'your next message reuses it, so it costs less and starts faster',
+    );
+
+    // Flip to cold (warmUntil = 0)
+    f.dom.window.dispatchEvent(new f.dom.window.Event('focus'));
+    await settle();
+    f.requests.at(-1)!.resolve({
+      conversationId: idA,
+      source: 'actual',
+      actualTokens: 100_000,
+      actualInputTokens: 5_000,
+      actualCachedTokens: 95_000,
+      actualOutputTokens: 500,
+      maxTokens: 200_000,
+      limitSource: 'configured',
+      promptCacheWarmUntil: 0,
+    });
+    await settle();
+
+    expect(f.ring().querySelector('.agy-ctx-ring-cache-ico[data-cache-state="cold"]')).toBeTruthy();
+    const coldPill = pop.querySelector<HTMLElement>('.agy-ctx-cache-pill[data-cache-state="cold"]');
+    expect(coldPill).toBeTruthy();
+    expect(coldPill?.textContent).toContain('Cache cold');
+    expect(coldPill?.querySelector('.agy-ctx-cache-tip')?.textContent).toBe(
+      'Prompt cache is cold — your next message re-processes the whole prompt at full price',
+    );
   });
 });

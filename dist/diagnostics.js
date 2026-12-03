@@ -27,6 +27,14 @@ function beginDiagnosticRequest(input) {
         if (measured !== undefined)
             usage[key] = Math.max(usage[key] ?? 0, measured);
     };
+    const updateTier = (tier, value) => {
+        const measured = count(value);
+        if (measured !== undefined && measured > 0) {
+            if (!usage.cacheWriteTiers)
+                usage.cacheWriteTiers = {};
+            usage.cacheWriteTiers[tier] = Math.max(usage.cacheWriteTiers[tier] ?? 0, measured);
+        }
+    };
     return {
         /** Usage belongs to the final attempted provider/model, not a sum of retry billing. */
         resetUsage() {
@@ -35,10 +43,15 @@ function beginDiagnosticRequest(input) {
             delete usage.inputTokens;
             delete usage.outputTokens;
             delete usage.cachedTokens;
+            delete usage.cacheWriteTokens;
+            delete usage.cacheWriteTiers;
         },
         /** Actual provider usage for the winning attempt; undefined until a provider reports it. */
         usage() {
-            return { ...usage };
+            return {
+                ...usage,
+                ...(usage.cacheWriteTiers ? { cacheWriteTiers: { ...usage.cacheWriteTiers } } : {}),
+            };
         },
         observe(value, format) {
             if (finished || !value || typeof value !== 'object')
@@ -47,9 +60,16 @@ function beginDiagnosticRequest(input) {
             const data = raw.response && typeof raw.response === 'object' ? object(raw.response) : raw;
             if (format === 'openai') {
                 const u = object(data.usage);
-                update('inputTokens', u.prompt_tokens);
-                update('outputTokens', u.completion_tokens);
-                update('cachedTokens', object(u.prompt_tokens_details).cached_tokens);
+                const promptDetails = object(u.prompt_tokens_details);
+                const inputDetails = object(u.input_tokens_details);
+                update('inputTokens', u.prompt_tokens ?? u.input_tokens);
+                update('outputTokens', u.completion_tokens ?? u.output_tokens);
+                update('cachedTokens', promptDetails.cached_tokens ??
+                    inputDetails.cached_tokens ??
+                    u.prompt_cache_hit_tokens ??
+                    u.cached_tokens);
+                updateTier('12h', promptDetails.ttl_12h_tokens ?? inputDetails.ttl_12h_tokens);
+                updateTier('30m', promptDetails.ttl_30m_tokens ?? inputDetails.ttl_30m_tokens);
             }
             else if (format === 'anthropic') {
                 const u = object(data.usage || object(data.message).usage);
@@ -58,6 +78,10 @@ function beginDiagnosticRequest(input) {
                     update('inputTokens', uncached + (count(u.cache_read_input_tokens) ?? 0) + (count(u.cache_creation_input_tokens) ?? 0));
                 update('outputTokens', u.output_tokens);
                 update('cachedTokens', u.cache_read_input_tokens);
+                update('cacheWriteTokens', u.cache_creation_input_tokens);
+                const creation = object(u.cache_creation);
+                updateTier('5m', creation.ephemeral_5m_input_tokens);
+                updateTier('1h', creation.ephemeral_1h_input_tokens);
             }
             else {
                 const u = object(data.usageMetadata);

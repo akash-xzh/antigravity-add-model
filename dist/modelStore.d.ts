@@ -8,6 +8,7 @@ export interface ModelEntry {
     displayName?: string;
     description?: string;
     enabled?: boolean;
+    nativeRoles?: ('orchestrator' | 'executor')[];
     encrypted?: boolean;
     [key: string]: unknown;
 }

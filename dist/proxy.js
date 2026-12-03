@@ -51,7 +51,6 @@ const http = __importStar(require("http"));
 const https = __importStar(require("https"));
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
-const url = __importStar(require("url"));
 const electron_log_1 = __importDefault(require("electron-log"));
 // ─── Imports ──────────────────────────────────────────────────────────────
 let server = null;
@@ -388,6 +387,8 @@ function getAdvertisedModelCapabilities(model) {
         },
     };
 }
+/** Configuration files whose leftover backup has already been looked at in this process. */
+const checkedConfigBackups = new Set();
 // ─── Model Loading ────────────────────────────────────────────────────────
 function loadCustomModels() {
     const filePath = getCustomModelsPath();
@@ -439,30 +440,34 @@ function loadCustomModels() {
     }
     try {
         const models = (0, modelStore_1.readModelConfig)(filePath);
-        // Auto-migration check
+        // Auto-migration check. The retired base64 form was saved with the encrypted flags set, so it is
+        // looked for whatever those flags say.
         const unprotected = (value) => typeof value === 'string' && value && value !== 'none' && !/^(enc:|fallback:|local-gcm:)/.test(value);
+        const retired = (value) => typeof value === 'string' && value.startsWith('fallback:');
+        const accountSecrets = (m) => (m.googleAccounts || []).flatMap((account) => [account.accessToken, account.refreshToken, account.clientSecret]);
         const needsMigration = models.some((m) => (!m.encrypted && unprotected(m.apiKey)) ||
             (!m.encryptedHeaders && Object.values(m.customHeaders || {}).some(unprotected)) ||
-            (!m.encryptedGoogleAccounts &&
-                (m.googleAccounts || []).some((account) => [account.accessToken, account.refreshToken, account.clientSecret].some(unprotected))));
+            (!m.encryptedGoogleAccounts && accountSecrets(m).some(unprotected)) ||
+            [m.apiKey, ...Object.values(m.customHeaders || {}), ...accountSecrets(m)].some(retired));
         if (needsMigration) {
             electron_log_1.default.info('[Proxy] Plaintext custom_models.json detected. Migrating to encrypted format...');
-            cryptoStore.backupFile(filePath);
             const encryptedModels = cryptoStore.encryptModels(models);
             for (const model of encryptedModels) {
-                if (model.customHeaders && !model.encryptedHeaders) {
+                if (retired(model.apiKey))
+                    model.apiKey = cryptoStore.protectStoredSecret(model.apiKey);
+                if (model.customHeaders && (!model.encryptedHeaders || Object.values(model.customHeaders).some(retired))) {
                     model.customHeaders = Object.fromEntries(Object.entries(model.customHeaders).map(([name, value]) => [
                         name,
-                        unprotected(value) ? cryptoStore.encryptString(value) : value,
+                        unprotected(value) || retired(value) ? cryptoStore.protectStoredSecret(value) : value,
                     ]));
                     model.encryptedHeaders = true;
                 }
-                if (model.googleAccounts && !model.encryptedGoogleAccounts) {
+                if (model.googleAccounts && (!model.encryptedGoogleAccounts || accountSecrets(model).some(retired))) {
                     model.googleAccounts = model.googleAccounts.map((account) => {
                         const encrypted = { ...account };
                         for (const field of ['accessToken', 'refreshToken', 'clientSecret'])
-                            if (unprotected(encrypted[field]))
-                                encrypted[field] = cryptoStore.encryptString(encrypted[field]);
+                            if (unprotected(encrypted[field]) || retired(encrypted[field]))
+                                encrypted[field] = cryptoStore.protectStoredSecret(encrypted[field]);
                         return encrypted;
                     });
                     model.encryptedGoogleAccounts = true;
@@ -476,6 +481,11 @@ function loadCustomModels() {
             catch (err) {
                 electron_log_1.default.error('[Proxy] Failed to write encrypted custom_models.json during migration:', err);
             }
+        }
+        // Earlier releases left an unencrypted copy of this file beside it.
+        if (!checkedConfigBackups.has(filePath)) {
+            checkedConfigBackups.add(filePath);
+            cryptoStore.removePlaintextBackup(filePath);
         }
         const decrypted = cryptoStore.decryptModels(models);
         for (const model of decrypted) {
@@ -624,6 +634,113 @@ function forwardCloudCodeCatalog(req, res, body, targetUrl) {
         googleReq.destroy();
     });
     googleReq.on('error', (error) => reply({}, error.message));
+    trackUpstream(googleReq);
+    if (body.length > 0)
+        googleReq.write(body);
+    googleReq.end();
+}
+function optedInOrchestratorRoleIds() {
+    const models = loadCustomModels();
+    // The language server polls listExperiments; without an opted-in model, skip the identity
+    // allocation (a file lock and a write) and forward the response untouched.
+    if (!models.some((model) => Array.isArray(model.nativeRoles) && model.nativeRoles.length > 0)) {
+        return { orchestrators: [], executors: [] };
+    }
+    const identities = modelIdentities(models);
+    const orchestrators = [];
+    const executors = [];
+    const seenOrchestrators = new Set();
+    const seenExecutors = new Set();
+    for (const model of models) {
+        const roles = model.nativeRoles;
+        if (!Array.isArray(roles) || roles.length === 0)
+            continue;
+        const identity = identities.get(model.name);
+        if (!identity?.placeholderId || !identity.catalogId)
+            continue;
+        if (roles.includes('orchestrator') && !seenOrchestrators.has(identity.catalogId)) {
+            seenOrchestrators.add(identity.catalogId);
+            orchestrators.push(identity.catalogId);
+        }
+        if (roles.includes('executor') && !seenExecutors.has(identity.catalogId)) {
+            seenExecutors.add(identity.catalogId);
+            executors.push(identity.catalogId);
+        }
+    }
+    return { orchestrators, executors };
+}
+/** Forward `/v1internal:listExperiments` and append opted-in catalog IDs to `orchestrator-model-roles` only. */
+function forwardCloudCodeExperiments(req, res, body, targetUrl, roleIds) {
+    const parsedUrl = new URL(req.url, targetUrl);
+    const fwdHeaders = forwardingHeaders(req.headers);
+    fwdHeaders['host'] = parsedUrl.host;
+    fwdHeaders['content-length'] = String(body.length);
+    delete fwdHeaders['accept-encoding'];
+    let responded = false;
+    const fail = (status, message) => {
+        if (responded || stoppingProxy || res.destroyed || res.writableEnded || res.socket?.destroyed)
+            return;
+        responded = true;
+        if (res.headersSent) {
+            res.destroy();
+            return;
+        }
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message } }));
+    };
+    const googleReq = https.request(parsedUrl, { method: req.method, headers: fwdHeaders }, (googleRes) => {
+        const chunks = [];
+        let length = 0;
+        let overflow = false;
+        googleRes.on('data', (chunk) => {
+            if (overflow)
+                return;
+            const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            length += bytes.length;
+            if (length > 8 * 1024 * 1024) {
+                overflow = true;
+                fail(502, 'Upstream experiments response exceeded 8 MB');
+                googleReq.destroy();
+                return;
+            }
+            chunks.push(bytes);
+        });
+        googleRes.on('error', () => fail(502, 'Upstream experiments response error'));
+        googleRes.on('aborted', () => fail(502, 'Upstream experiments response aborted'));
+        googleRes.on('end', () => {
+            if (overflow || responded || stoppingProxy || res.destroyed || res.writableEnded || res.socket?.destroyed) {
+                return;
+            }
+            responded = true;
+            const rawBody = Buffer.concat(chunks);
+            const resHeaders = forwardingHeaders(googleRes.headers);
+            let outBody = rawBody;
+            resHeaders['content-length'] = String(rawBody.length);
+            const encoding = googleRes.headers['content-encoding'];
+            const uncompressed = !encoding || String(encoding).toLowerCase() === 'identity';
+            if (googleRes.statusCode && googleRes.statusCode >= 200 && googleRes.statusCode < 300 && uncompressed) {
+                try {
+                    const parsed = JSON.parse(rawBody.toString('utf8'));
+                    const merged = (0, modelCatalog_1.mergeOrchestratorModelRoles)(parsed, roleIds);
+                    if (merged.changed) {
+                        outBody = Buffer.from(JSON.stringify(merged.payload), 'utf8');
+                        delete resHeaders['content-encoding'];
+                        resHeaders['content-length'] = String(outBody.length);
+                    }
+                }
+                catch {
+                    /* Malformed or non-JSON upstream responses pass through unchanged. */
+                }
+            }
+            res.writeHead(googleRes.statusCode || 502, resHeaders);
+            res.end(outBody);
+        });
+    });
+    googleReq.setTimeout(30000, () => {
+        fail(502, 'Upstream experiments request timed out');
+        googleReq.destroy();
+    });
+    googleReq.on('error', (error) => fail(502, error.message));
     trackUpstream(googleReq);
     if (body.length > 0)
         googleReq.write(body);
@@ -996,7 +1113,8 @@ async function resolveFileData(body, reqHeaders, downstream) {
                 const uri = fd.fileUri;
                 let fileContent = '';
                 if (uri.startsWith('file://')) {
-                    const fp = url.fileURLToPath(uri);
+                    // Same rule as the translators: local paths only, never a network share.
+                    const fp = (0, loopbackSecurity_1.localFilePath)(new URL(uri));
                     if (fs.existsSync(fp)) {
                         const stat = fs.statSync(fp);
                         if (stat.isFile() && stat.size <= MAX_RESOLVED_FILE_BYTES) {
@@ -1479,7 +1597,7 @@ function handleRequest(req, res) {
                         const uiMitm = getUiMitm();
                         const providerMap = uiMitm ? uiMitm.buildCustomProviderMap(loadCustomModels()) : {};
                         const { code, patched, missed } = uiMitm
-                            ? uiMitm.patchMainJsModelSelector(raw, proxyPort, providerMap)
+                            ? uiMitm.patchMainJsModelSelector(raw, proxyPort, providerMap, (0, loopbackSecurity_1.getUiMitmToken)())
                             : { code: raw, patched: false, missed: [] };
                         electron_log_1.default.info(`[Proxy] Served MITM /main.js (patched=${patched}, providers=${Object.keys(providerMap).length})`);
                         if (missed.length)
@@ -1557,6 +1675,31 @@ function handleRequest(req, res) {
                     forwardCloudCodeCatalog(req, res, fullBody, origin);
             });
             return;
+        }
+        // 1b. Intercept /v1internal:listExperiments when at least one enabled model opts into nativeRoles
+        if (req.url.includes('/v1internal:listExperiments')) {
+            const roleIds = optedInOrchestratorRoleIds();
+            if (roleIds.orchestrators.length > 0 || roleIds.executors.length > 0) {
+                electron_log_1.default.info('[Proxy] Intercepting listExperiments request for opted-in Orchestrator/Executor roles');
+                const routing = cloudCodeRouting;
+                if (!routing) {
+                    forwardCloudCodeExperiments(req, res, fullBody, 'https://daily-cloudcode-pa.googleapis.com', roleIds);
+                    return;
+                }
+                const controller = new AbortController();
+                const cancel = () => controller.abort();
+                res.once('close', cancel);
+                void routing
+                    .resolveForGeneration(req.headers, fullBody, controller.signal)
+                    .catch(() => routing.resolve(req.headers))
+                    .then((origin) => {
+                    res.off('close', cancel);
+                    if (!res.destroyed && !res.writableEnded) {
+                        forwardCloudCodeExperiments(req, res, fullBody, origin, roleIds);
+                    }
+                });
+                return;
+            }
         }
         // 2. Intercept /v1beta/models or /v1/models list request
         if (req.method === 'GET' && (req.url.endsWith('/models') || req.url.includes('/models?'))) {

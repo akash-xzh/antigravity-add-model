@@ -1,8 +1,11 @@
+import { type TokenCostEstimate } from './proxy/tokenCost';
 export interface ContextModel {
     name?: string;
     displayName?: string;
     externalModelName?: string;
     provider?: string;
+    apiUrl?: string;
+    apiFormat?: string;
     contextWindow?: number;
     maxOutputTokens?: number;
     supportsVision?: boolean;
@@ -23,6 +26,10 @@ export interface ChatContextUsage {
     actualTokens?: number;
     /** Real tokens spent on what the transcript cannot show: system prompt, tool definitions, images. */
     overheadTokens?: number;
+    /** Estimated system prompt token size from the live request payload. */
+    systemTokens?: number;
+    /** Estimated tool definitions token size from the live request payload. */
+    toolTokens?: number;
     /** Visible transcript only: excludes hidden prompts, tool definitions and images. */
     currentTokens?: number;
     visibleInputTokens?: number;
@@ -39,10 +46,26 @@ export interface ChatContextUsage {
     turnsUntilCompaction?: number;
     maxTokens?: number;
     limitSource?: 'configured' | 'native-catalog' | 'public-catalog';
-    /** Measured provider generation speed of the last turn. */
+    /** Measured provider generation speed of the last turn (rolling 10-call average when available). */
     tokensPerSecond?: number;
     /** Measured time to first token of the last turn. */
     ttftMs?: number;
+    /** Recent per-turn prompt token counts (up to 24) for the floating card history chart. */
+    turnHistory?: number[];
+    /** Parallel epoch-ms timestamps for turnHistory entries (0 when unavailable). */
+    turnHistoryTimes?: number[];
+    /** Recent valid tokens/sec samples (up to 10) for the speed sparkline. */
+    speedHistory?: number[];
+    /** Estimated USD session cost, cache savings, and last turn cost based on model list pricing. */
+    tokenCost?: TokenCostEstimate;
+    /** Cumulative prompt cache hit percentage for the active model/compaction regime. */
+    regimeCacheHitPct?: number;
+    /** Whether the prompt prefix cache is currently within its warm TTL window. */
+    cacheState?: 'warm' | 'cold';
+    /** Remaining warm TTL window in milliseconds when cacheState === 'warm'. */
+    cacheWarmRemainingMs?: number;
+    /** Epoch-ms deadline until which the prompt cache stays live (0 = explicitly cold after switch/compaction). */
+    promptCacheWarmUntil?: number;
     compactionThresholdPercent?: number;
     compactionAtTokens?: number;
     tokensUntilCompaction?: number;

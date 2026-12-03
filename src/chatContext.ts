@@ -2,8 +2,24 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as readline from 'node:readline';
-import { clearConversationUsage, getConversationUsage, tokensPerSecond } from './proxy/conversationUsage';
+import {
+  appendConversationSpeedSample,
+  clearConversationUsage,
+  computeCacheRegimeStats,
+  getConversationUsage,
+  recordRollingThroughputSample,
+  tokensPerSecond,
+} from './proxy/conversationUsage';
 import { findNativeLimit } from './proxy/nativeLimits';
+import {
+  estimateSessionTokenCost,
+  type TokenCostEstimate,
+} from './proxy/tokenCost';
+import {
+  getPromptCacheWarmUntil,
+  isLocalInferenceRuntime,
+  recordPromptCacheTurn,
+} from './proxy/promptCacheClock';
 import {
   DEFAULT_COMPACTION_THRESHOLD_PERCENT,
   nativeCheckpointConfig,
@@ -15,6 +31,8 @@ export interface ContextModel {
   displayName?: string;
   externalModelName?: string;
   provider?: string;
+  apiUrl?: string;
+  apiFormat?: string;
   contextWindow?: number;
   maxOutputTokens?: number;
   supportsVision?: boolean;
@@ -35,6 +53,10 @@ export interface ChatContextUsage {
   actualTokens?: number;
   /** Real tokens spent on what the transcript cannot show: system prompt, tool definitions, images. */
   overheadTokens?: number;
+  /** Estimated system prompt token size from the live request payload. */
+  systemTokens?: number;
+  /** Estimated tool definitions token size from the live request payload. */
+  toolTokens?: number;
   /** Visible transcript only: excludes hidden prompts, tool definitions and images. */
   currentTokens?: number;
   visibleInputTokens?: number;
@@ -51,10 +73,26 @@ export interface ChatContextUsage {
   turnsUntilCompaction?: number;
   maxTokens?: number;
   limitSource?: 'configured' | 'native-catalog' | 'public-catalog';
-  /** Measured provider generation speed of the last turn. */
+  /** Measured provider generation speed of the last turn (rolling 10-call average when available). */
   tokensPerSecond?: number;
   /** Measured time to first token of the last turn. */
   ttftMs?: number;
+  /** Recent per-turn prompt token counts (up to 24) for the floating card history chart. */
+  turnHistory?: number[];
+  /** Parallel epoch-ms timestamps for turnHistory entries (0 when unavailable). */
+  turnHistoryTimes?: number[];
+  /** Recent valid tokens/sec samples (up to 10) for the speed sparkline. */
+  speedHistory?: number[];
+  /** Estimated USD session cost, cache savings, and last turn cost based on model list pricing. */
+  tokenCost?: TokenCostEstimate;
+  /** Cumulative prompt cache hit percentage for the active model/compaction regime. */
+  regimeCacheHitPct?: number;
+  /** Whether the prompt prefix cache is currently within its warm TTL window. */
+  cacheState?: 'warm' | 'cold';
+  /** Remaining warm TTL window in milliseconds when cacheState === 'warm'. */
+  cacheWarmRemainingMs?: number;
+  /** Epoch-ms deadline until which the prompt cache stays live (0 = explicitly cold after switch/compaction). */
+  promptCacheWarmUntil?: number;
   compactionThresholdPercent?: number;
   compactionAtTokens?: number;
   tokensUntilCompaction?: number;
@@ -72,6 +110,8 @@ interface TranscriptSnapshot {
   mtimeMs: number;
   lastCheckpointAt?: number;
   lastUsageAt?: number;
+  turnHistory?: number[];
+  turnHistoryTimes?: number[];
 }
 const transcriptCache = new Map<string, { stamp: string; size: number; snapshot: TranscriptSnapshot }>();
 const pendingTranscripts = new Map<string, Promise<TranscriptSnapshot>>();
@@ -89,9 +129,20 @@ const entryTimestamp = (value: unknown): number | undefined => {
   }
   return undefined;
 };
+const STATUS_PREFIX_RE = /^[🟢🔴⚪🟡⭐\s•·|-]+(?:\[[^\]]+\]\s*)?[•·|-]?\s*/u;
 const label = (value?: string) =>
-  typeof value === 'string' ? value.trim().replace(/[▾▲▼◂▸◀▶]/g, '').replace(/\s+/g, ' ').trim().toLowerCase() : '';
+  typeof value === 'string'
+    ? value
+        .trim()
+        .replace(STATUS_PREFIX_RE, '')
+        .replace(/[▾▲▼◂▸◀▶]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase()
+    : '';
 const modelKey = (value?: string) => label(value).replace(/^models\//, '').replace(/[^a-z0-9]/g, '');
+const normalizeEffortKey = (value: string) => value.replace(/extrahigh$/, 'xhigh');
+const stripEffortKey = (value: string) => value.replace(/(?:extrahigh|xhigh|minimal|medium|low|high|extra|max)$/, '');
 
 /** Never let an earlier prefix match shadow an exact model or effort variant. */
 export function findContextModel(name: string | undefined, models: ContextModel[]): ContextModel | undefined {
@@ -103,9 +154,49 @@ export function findContextModel(name: string | undefined, models: ContextModel[
     if (matches.length > 1) return undefined;
   }
   const key = modelKey(name);
+  const normalizedKey = normalizeEffortKey(key);
+  const withoutProvider =
+    typeof name === 'string'
+      ? name.replace(
+          /\s*\([^)]+\)\s*(?=(?:\(\s*(?:minimal|low|medium|high|extra\s*high|xhigh|extra|max)\s*\)|(?:minimal|low|medium|high|extra\s*high|xhigh|extra|max))?\s*$)/i,
+          ' ',
+        )
+      : '';
+  const noProviderKey = normalizeEffortKey(modelKey(withoutProvider));
   const matches = models.filter((model) =>
-    [model.displayName, model.name, model.externalModelName].some((value) => value && modelKey(value) === key));
-  return matches.length === 1 ? matches[0] : undefined;
+    [model.displayName, model.name, model.externalModelName].some((value) => {
+      if (!value) return false;
+      const candidate = modelKey(value);
+      const normCandidate = normalizeEffortKey(candidate);
+      return (
+        candidate === key ||
+        normCandidate === normalizedKey ||
+        (noProviderKey && normCandidate === noProviderKey)
+      );
+    }),
+  );
+  if (matches.length === 1) return matches[0];
+  if (matches.length > 1) return undefined;
+  // When the picker trigger omits/changes the effort suffix (e.g. "GLM 5.3 Flash Extra High" vs
+  // saved "GLM 5.3 Flash (XHigh)" or with a provider suffix), fall back to the stripped base key
+  // only if all matching models agree on the same contextWindow.
+  const baseKeys = new Set([stripEffortKey(normalizedKey), stripEffortKey(noProviderKey)].filter(Boolean));
+  baseKeys.delete(normalizedKey);
+  if (baseKeys.size > 0) {
+    const baseMatches = models.filter((model) =>
+      [model.displayName, model.name, model.externalModelName].some((value) => {
+        if (!value) return false;
+        const candidate = stripEffortKey(normalizeEffortKey(modelKey(value)));
+        return baseKeys.has(candidate);
+      }),
+    );
+    if (baseMatches.length === 1) return baseMatches[0];
+    if (baseMatches.length > 1) {
+      const windows = new Set(baseMatches.map((m) => m.contextWindow).filter(validLimit));
+      if (windows.size === 1) return baseMatches.find((m) => validLimit(m.contextWindow));
+    }
+  }
+  return undefined;
 }
 
 /** A title is usable only when it identifies one conversation, including archived rows. */
@@ -170,6 +261,9 @@ async function readChatContextSnapshot(
       let sessionOutput = 0;
       let lastCheckpointAt: number | undefined;
       let lastUsageAt: number | undefined;
+      const turnHistory: number[] = [];
+      const turnHistoryTimes: number[] = [];
+      const MAX_HISTORY_BARS = 24;
       const input = fs.createReadStream(filename, { encoding: 'utf8' });
       const lines = readline.createInterface({ input, crlfDelay: Infinity });
       try {
@@ -186,7 +280,8 @@ async function readChatContextSnapshot(
             // The native structured CHECKPOINT starts a new visible context while preserving
             // cumulative session burn totals across compactions.
             // Quoted "resuming" text in user messages is never a checkpoint.
-            if (entry.type === 'CHECKPOINT' && entry.source === 'SYSTEM') {
+            const isSystemCheckpoint = entry.type === 'CHECKPOINT' && entry.source === 'SYSTEM';
+            if (isSystemCheckpoint) {
               characters = 0;
               inputChars = 0;
               outputChars = 0;
@@ -212,15 +307,30 @@ async function readChatContextSnapshot(
             const cached = count(entry.cache_read_tokens);
             const output = count(entry.output_tokens);
             if (rawInput !== undefined || output !== undefined) {
-              turns += 1;
-              lastInput = rawInput ?? 0;
-              lastCached = cached ?? 0;
-              lastOutput = output ?? 0;
-              lastPrompt = lastInput + lastCached;
-              sessionInput += lastInput;
-              sessionCached += lastCached;
-              sessionOutput += lastOutput;
-              if (ts !== undefined) lastUsageAt = ts;
+              const turnInput = rawInput ?? 0;
+              const turnCached = cached ?? 0;
+              const turnOutput = output ?? 0;
+              sessionInput += turnInput;
+              sessionCached += turnCached;
+              sessionOutput += turnOutput;
+              // A CHECKPOINT entry's token counts belong to the summarizer call (pre-compaction
+              // input + summary output), not the post-compaction active context size.
+              if (!isSystemCheckpoint) {
+                turns += 1;
+                lastInput = turnInput;
+                lastCached = turnCached;
+                lastOutput = turnOutput;
+                lastPrompt = lastInput + lastCached;
+                if (lastPrompt > 0) {
+                  turnHistory.push(lastPrompt);
+                  turnHistoryTimes.push(ts ?? 0);
+                  if (turnHistory.length > MAX_HISTORY_BARS) {
+                    turnHistory.shift();
+                    turnHistoryTimes.shift();
+                  }
+                }
+                if (ts !== undefined) lastUsageAt = ts;
+              }
             }
             entries++;
           } catch {
@@ -259,7 +369,13 @@ async function readChatContextSnapshot(
         result.sessionCachedTokens = sessionCached;
         result.sessionOutputTokens = sessionOutput;
       }
-      const snapshot: TranscriptSnapshot = { result, mtimeMs: stat.mtimeMs, lastCheckpointAt, lastUsageAt };
+      const snapshot: TranscriptSnapshot = {
+        result,
+        mtimeMs: stat.mtimeMs,
+        lastCheckpointAt,
+        lastUsageAt,
+        ...(turnHistory.length ? { turnHistory, turnHistoryTimes } : {}),
+      };
       if (transcriptCache.size >= 100) transcriptCache.delete(transcriptCache.keys().next().value!);
       transcriptCache.set(filename, { stamp, size: stat.size, snapshot });
       return { ...snapshot, result: { ...result } };
@@ -380,11 +496,20 @@ export async function getContextInformation(
         result.actualOutputTokens = recorded.outputTokens;
         result.overheadTokens = Math.max(0, result.actualTokens - (result.currentTokens ?? 0));
       }
+      if (recorded.systemTokens) result.systemTokens = recorded.systemTokens;
+      if (recorded.toolTokens) result.toolTokens = recorded.toolTokens;
       // Only attribute speed/TTFT when recorded belongs to the active turn (never mix turns).
       if (recordedIsNewer || result.actualOutputTokens === recorded.outputTokens) {
-        const speed = tokensPerSecond(recorded.outputTokens, recorded.decodeMs);
+        const rollingSpeed = recordRollingThroughputSample(
+          id,
+          recorded.outputTokens,
+          recorded.decodeMs,
+          recorded.updatedAt,
+        );
+        const speed = rollingSpeed ?? tokensPerSecond(recorded.outputTokens, recorded.decodeMs);
         if (speed !== undefined) result.tokensPerSecond = speed;
         if (recorded.ttftMs !== undefined) result.ttftMs = recorded.ttftMs;
+        if (recorded.speedHistory?.length) result.speedHistory = [...recorded.speedHistory];
       }
     } else if (result.actualTokens) {
       // Timing-only native entry: `entry.created_at` is the step start time (always earlier
@@ -395,11 +520,39 @@ export async function getContextInformation(
       const staleForTranscriptTurn =
         transcriptFlushedAt > 0 && recorded.updatedAt > transcriptFlushedAt + 2_000;
       if (!staleForTranscriptTurn) {
-        const speed = tokensPerSecond(result.actualOutputTokens, recorded.decodeMs);
-        if (speed !== undefined) result.tokensPerSecond = speed;
+        const instantSpeed = tokensPerSecond(result.actualOutputTokens, recorded.decodeMs);
+        const rollingSpeed = recordRollingThroughputSample(
+          id,
+          result.actualOutputTokens,
+          recorded.decodeMs,
+          recorded.updatedAt,
+        );
+        const speed = rollingSpeed ?? instantSpeed;
+        if (speed !== undefined) {
+          result.tokensPerSecond = speed;
+          const samples = appendConversationSpeedSample(id, speed, recorded.updatedAt);
+          if (samples?.length) result.speedHistory = samples;
+        }
         if (recorded.ttftMs !== undefined) result.ttftMs = recorded.ttftMs;
       }
     }
+  }
+  if (snapshot.turnHistory?.length) {
+    const history = [...snapshot.turnHistory];
+    const historyTimes = [...(snapshot.turnHistoryTimes ?? snapshot.turnHistory.map(() => 0))];
+    if (result.actualTokens && history[history.length - 1] !== result.actualTokens) {
+      history.push(result.actualTokens);
+      historyTimes.push(recorded?.updatedAt ?? snapshot.lastUsageAt ?? Date.now());
+      if (history.length > 24) {
+        history.shift();
+        historyTimes.shift();
+      }
+    }
+    result.turnHistory = history;
+    result.turnHistoryTimes = historyTimes;
+  } else if (result.actualTokens) {
+    result.turnHistory = [result.actualTokens];
+    result.turnHistoryTimes = [recorded?.updatedAt ?? snapshot.lastUsageAt ?? Date.now()];
   }
   const name = typeof request.modelName === 'string' && request.modelName.length <= 512 ? request.modelName : '';
   const configured = findContextModel(name, models);
@@ -445,6 +598,76 @@ export async function getContextInformation(
     } else {
       result.compactionSource = 'ide';
     }
+  }
+  const cost = estimateSessionTokenCost({
+    modelName: name || configured?.displayName || configured?.externalModelName || '',
+    sessionInputTokens: result.sessionInputTokens,
+    sessionCachedTokens: result.sessionCachedTokens,
+    sessionOutputTokens: result.sessionOutputTokens,
+    lastInputTokens: result.actualInputTokens,
+    lastCachedTokens: result.actualCachedTokens,
+    lastOutputTokens: result.actualOutputTokens,
+  });
+  if (cost) result.tokenCost = cost;
+  const cacheRegime = computeCacheRegimeStats({
+    conversationId: id,
+    modelName: name || configured?.displayName || configured?.externalModelName || '',
+    compactions: result.compactions ?? 0,
+    sessionPromptTokens: (result.sessionInputTokens ?? 0) + (result.sessionCachedTokens ?? 0),
+    sessionCachedTokens: result.sessionCachedTokens ?? 0,
+    lastCachedTokens: result.actualCachedTokens ?? 0,
+    lastUsageAt: recorded?.updatedAt ?? snapshot.lastUsageAt,
+  });
+  if (cacheRegime.regimeCacheHitPct !== undefined) result.regimeCacheHitPct = cacheRegime.regimeCacheHitPct;
+  const activeRouteKey = configured
+    ? `${configured.provider || ''}|${configured.apiUrl || ''}|${configured.externalModelName || configured.name || ''}`
+    : `native|${name}`;
+  const isLocalRuntime = configured
+    ? isLocalInferenceRuntime({
+        apiUrl: configured.apiUrl,
+        provider: configured.provider,
+        apiFormat: configured.apiFormat,
+      })
+    : false;
+  const hasAnthropicMarkers = Boolean(
+    configured &&
+      (configured.apiFormat === 'anthropic' ||
+        configured.provider === 'openrouter' ||
+        (typeof configured.apiUrl === 'string' && configured.apiUrl.toLowerCase().includes('openrouter.ai'))),
+  );
+  // For native/official models whose cached reads arrive via transcript.jsonl rather than customRequest.ts,
+  // fold the latest cached read into the clock so the live/cold deadline stays accurate.
+  if (!configured && (result.actualCachedTokens ?? 0) > 0 && (recorded?.updatedAt || snapshot.lastUsageAt)) {
+    recordPromptCacheTurn({
+      conversationId: id,
+      routeKey: activeRouteKey,
+      compactions: result.compactions ?? 0,
+      hasCacheMarkers: false,
+      readTokens: result.actualCachedTokens ?? 0,
+      sentAtMs: recorded?.updatedAt ?? snapshot.lastUsageAt,
+    });
+  }
+  const warmUntil = getPromptCacheWarmUntil({
+    conversationId: id,
+    routeKey: activeRouteKey,
+    compactions: result.compactions ?? 0,
+    fallbackLastUsageAtMs: recorded?.updatedAt ?? snapshot.lastUsageAt,
+    fallbackCachedTokens: result.actualCachedTokens,
+    fallbackSpec: hasAnthropicMarkers ? 'anthropic_spec' : 'openai_spec',
+    isLocalRuntime,
+  });
+  if (warmUntil !== undefined) {
+    result.promptCacheWarmUntil = warmUntil;
+    const nowMs = Date.now();
+    if (warmUntil > nowMs) {
+      result.cacheState = 'warm';
+      result.cacheWarmRemainingMs = warmUntil - nowMs;
+    } else {
+      result.cacheState = 'cold';
+    }
+  } else {
+    if (cacheRegime.cacheState !== undefined) result.cacheState = cacheRegime.cacheState;
+    if (cacheRegime.cacheWarmRemainingMs !== undefined) result.cacheWarmRemainingMs = cacheRegime.cacheWarmRemainingMs;
   }
   return result;
 }

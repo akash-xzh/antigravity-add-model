@@ -55,8 +55,8 @@ const MODELSDEV_URL = 'https://models.dev/api.json';
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const FETCH_TIMEOUT_MS = 10000;
 const MAX_LIMIT = 1000000000;
-const VALID_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh']);
-const VARIANT_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh']);
+const VALID_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+const VARIANT_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const VENDOR_HYPHEN_PREFIX_RE = /^(?:deepseek-ai|nvidia|minimaxai|minimax|qwen|zai-org|moonshotai|anthropic|openai|google|meta-llama|mistralai|stepfun|x-ai|baidu|xiaomi|alibaba|tencent|bytedance|cohere|upstage|together|fireworks|groq)-/i;
 const QUANT_SUFFIX_RE = /-(?:nvfp4|fp8|fp16|bf16|int4|int8|awq|gptq|gguf|mlx|4bit|8bit)$/i;
 function candidateModelSlugs(modelId) {
@@ -85,7 +85,7 @@ function normalizeEffort(value) {
     if (typeof value !== 'string')
         return undefined;
     const low = value.toLowerCase().trim();
-    if (low === 'max' || low === 'extra')
+    if (low === 'extra')
         return 'xhigh';
     return VALID_EFFORTS.has(low) ? low : undefined;
 }

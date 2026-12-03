@@ -108,6 +108,31 @@ describe('context limits and profile isolation', () => {
     expect(findContextModel('Duplicate', models.map((model) => ({ ...model, displayName: 'Duplicate' })))).toBeUndefined();
   });
 
+  it('resolves native and custom limits across effort label variations (Extra High, XHigh, Max, provider tag)', async () => {
+    const { findContextModel } = await import('../chatContext');
+    const { recordNativeLimits, findNativeLimit, resetNativeLimits } = await import('../proxy/nativeLimits');
+    resetNativeLimits();
+    recordNativeLimits({
+      models: {
+        'gemini-4-neon-xhigh': { displayName: 'Gemini 4 Neon (XHigh)', maxTokens: 1_048_576 },
+        'gemini-4-neon': { displayName: 'Gemini 4 Neon', maxTokens: 1_048_576 },
+      },
+    });
+    expect(findNativeLimit('Gemini 4 Neon Extra High')).toBe(1_048_576);
+    expect(findNativeLimit('Gemini 4 NeonExtra High')).toBe(1_048_576);
+    expect(findNativeLimit('Gemini 4 Neon XHigh')).toBe(1_048_576);
+    expect(findNativeLimit('Gemini 4 Neon (Max)')).toBe(1_048_576);
+    resetNativeLimits();
+
+    const customModels = [
+      { name: 'models/glm-low', displayName: 'GLM 5.3 Flash (Low)', contextWindow: 200_000 },
+      { name: 'models/glm-xhigh', displayName: 'GLM 5.3 Flash (XHigh)', contextWindow: 200_000 },
+    ];
+    expect(findContextModel('GLM 5.3 Flash Extra High', customModels)?.contextWindow).toBe(200_000);
+    expect(findContextModel('🟢 • GLM 5.3 Flash (Hsec) Extra High', customModels)?.contextWindow).toBe(200_000);
+    expect(findContextModel('GLM 5.3 Flash Max', customModels)?.contextWindow).toBe(200_000);
+  });
+
   it('discovers an exact public limit only after opt-in and never mutates either profile', async () => {
     const root = directory();
     const other = directory();
@@ -404,5 +429,129 @@ describe('context limits and profile isolation', () => {
       tokensPerSecond: 100,
       ttftMs: 300,
     });
+  });
+
+  it('ignores pre-compaction summarizer token counts on CHECKPOINT entries until the next turn', async () => {
+    const root = directory();
+    const { getContextInformation } = await import('../chatContext');
+    transcript(root, [
+      { source: 'USER_EXPLICIT', type: 'USER_INPUT', content: 'old', input_tokens: 1_000, cache_read_tokens: 9_000, output_tokens: 200 },
+      {
+        source: 'SYSTEM',
+        type: 'CHECKPOINT',
+        content: 's'.repeat(4_000),
+        input_tokens: 475_723,
+        cache_read_tokens: 0,
+        output_tokens: 2_457,
+        created_at: new Date().toISOString(),
+      },
+    ]);
+    const postCompact = await getContextInformation({ conversationId: id, modelName: 'native' }, root, []);
+    expect(postCompact.source).toBe('estimated');
+    expect(postCompact.actualTokens).toBeUndefined();
+    expect(postCompact.currentTokens).toBe(1_000);
+    expect(postCompact.compactions).toBe(1);
+    expect(postCompact.turns).toBeUndefined();
+    expect(postCompact.sessionInputTokens).toBe(1_000 + 475_723);
+    expect(postCompact.sessionCachedTokens).toBe(9_000);
+    expect(postCompact.sessionOutputTokens).toBe(200 + 2_457);
+  });
+
+  it('computes 10-call rolling t/s and list-price tokenCost for -free and effort-suffixed models', async () => {
+    const root = directory();
+    const { recordConversationUsage, recordRollingThroughputSample, clearConversationUsage } = await import('../proxy/conversationUsage');
+    const { getContextInformation } = await import('../chatContext');
+    clearConversationUsage(id);
+
+    // 11 turns: first turn is 100 tok / 10s (10 t/s), next 10 turns are 100 tok / 1s (100 t/s).
+    // Once 11th turn arrives, the 10-call rolling average drops the 1st turn -> 1000 / 10s = 100 t/s.
+    recordRollingThroughputSample(id, 100, 10_000, 1_000);
+    for (let i = 0; i < 9; i++) {
+      recordRollingThroughputSample(id, 100, 1_000, 2_000 + i * 1_000);
+    }
+    recordConversationUsage(id, {
+      inputTokens: 100_000,
+      cachedTokens: 0,
+      outputTokens: 100,
+      ttftMs: 250,
+      decodeMs: 1_000,
+    });
+
+    transcript(root, [
+      {
+        source: 'USER_EXPLICIT',
+        type: 'USER_INPUT',
+        content: 'hello',
+        input_tokens: 100_000,
+        cache_read_tokens: 900_000,
+        output_tokens: 100,
+      },
+    ]);
+
+    const info = await getContextInformation(
+      { conversationId: id, modelName: 'deepseek-v3.2-free (High)' },
+      root,
+      [{ name: 'deepseek-v3.2-free (High)', displayName: 'DeepSeek V3.2 Free (High)', contextWindow: 128_000 }],
+    );
+
+    expect(info.tokensPerSecond).toBe(100);
+    expect(info.tokenCost).toBeDefined();
+    expect(info.tokenCost?.modelKey).toBe('deepseek-v3.2');
+    // Session: 100k * 0.14/1M + 900k * 0.0028/1M + 100 * 0.28/1M = 0.014 + 0.00252 + 0.000028 = 0.016548
+    expect(info.tokenCost?.sessionCostUsd).toBeCloseTo(0.016548, 6);
+    // Cache saved: 900k * (0.14 - 0.0028) / 1M = 0.12348
+    expect(info.tokenCost?.cacheSavedUsd).toBeCloseTo(0.12348, 6);
+
+    const { findTokenPriceRate } = await import('../proxy/tokenCost');
+    expect(findTokenPriceRate('Gemini 4 Neon Medium')?.key).toBe('gemini-4-neon');
+  });
+
+  it('tracks regime cache hit percentage across model switches/compactions and warm/cold TTL', async () => {
+    const { computeCacheRegimeStats, clearConversationUsage } = await import('../proxy/conversationUsage');
+    const convId = '22222222-2222-4222-8222-222222222222';
+    clearConversationUsage(convId);
+
+    const t0 = 1_700_000_000_000;
+    const warm = computeCacheRegimeStats({
+      conversationId: convId,
+      modelName: 'claude-sonnet-4-6',
+      compactions: 0,
+      sessionPromptTokens: 100_000,
+      sessionCachedTokens: 80_000,
+      lastCachedTokens: 80_000,
+      lastUsageAt: t0,
+      now: t0 + 60_000,
+    });
+    expect(warm.regimeCacheHitPct).toBe(80);
+    expect(warm.cacheState).toBe('warm');
+    expect(warm.cacheWarmRemainingMs).toBe(240_000);
+
+    // Switching models rebases the cumulative denominator/numerator cleanly
+    const switched = computeCacheRegimeStats({
+      conversationId: convId,
+      modelName: 'deepseek-v3.2',
+      compactions: 0,
+      sessionPromptTokens: 100_000,
+      sessionCachedTokens: 80_000,
+      lastCachedTokens: 0,
+      lastUsageAt: t0,
+      now: t0 + 6 * 60_000,
+    });
+    expect(switched.regimeCacheHitPct).toBeUndefined();
+    expect(switched.cacheState).toBe('cold');
+
+    // Subsequent turn on new model calculates hit % solely for the new regime
+    const afterSwitch = computeCacheRegimeStats({
+      conversationId: convId,
+      modelName: 'deepseek-v3.2',
+      compactions: 0,
+      sessionPromptTokens: 150_000,
+      sessionCachedTokens: 125_000,
+      lastCachedTokens: 45_000,
+      lastUsageAt: t0 + 6 * 60_000 + 5_000,
+      now: t0 + 6 * 60_000 + 10_000,
+    });
+    expect(afterSwitch.regimeCacheHitPct).toBe(90);
+    expect(afterSwitch.cacheState).toBe('warm');
   });
 });

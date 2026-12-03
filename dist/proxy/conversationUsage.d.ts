@@ -1,9 +1,3 @@
-/**
- * Process-local last provider usage and stream timing per conversation. This is only a fallback
- * for the context pill: `inputTokens` stores total prompt tokens (already including cached prompt
- * tokens for OpenAI, Anthropic, and Google), while `cachedTokens` tracks the cached subset.
- * No prompts or credentials are stored.
- */
 export interface RecordedConversationUsage {
     /** Total prompt tokens (already includes cachedTokens). */
     inputTokens: number;
@@ -15,8 +9,20 @@ export interface RecordedConversationUsage {
     ttftMs?: number;
     /** Decode window only: first content chunk to last, excluding time to first token. */
     decodeMs?: number;
+    /** Recent valid tokens/sec samples for the in-card sparkline (up to 10). */
+    speedHistory?: number[];
+    /** Estimated system prompt token size from the outgoing request payload. */
+    systemTokens?: number;
+    /** Estimated tool definition token size from the outgoing request payload. */
+    toolTokens?: number;
     updatedAt: number;
 }
+export declare function estimatePayloadBreakdown(body: unknown): {
+    systemTokens?: number;
+    toolTokens?: number;
+};
+export declare function recordRollingThroughputSample(conversationId: unknown, outputTokens?: number, decodeMs?: number, stamp?: number): number | undefined;
+export declare function appendConversationSpeedSample(conversationId: unknown, speed?: number, stamp?: number): number[] | undefined;
 /** Provider generation speed, or undefined when the sample is too short to report honestly. */
 export declare function tokensPerSecond(outputTokens?: number, decodeMs?: number): number | undefined;
 /** Token usage and stream timing of a request the proxy generated itself (custom models). */
@@ -24,8 +30,17 @@ export declare function recordConversationUsage(conversationId: unknown, value: 
     inputTokens?: number;
     cachedTokens?: number;
     outputTokens?: number;
+    cacheWriteTokens?: number;
+    cacheWriteTiers?: Record<string, number>;
     ttftMs?: number;
     decodeMs?: number;
+    routeKey?: string;
+    apiUrl?: string;
+    provider?: string;
+    apiFormat?: string;
+    hasCacheMarkers?: boolean;
+    systemTokens?: number;
+    toolTokens?: number;
 }): void;
 /**
  * Stream timing of a native (official) generation. Its tokens come from the transcript, which the
@@ -37,6 +52,25 @@ export declare function recordConversationTiming(conversationId: unknown, value:
     decodeMs?: number;
 }): void;
 export declare function getConversationUsage(conversationId: unknown): RecordedConversationUsage | undefined;
+export interface CacheRegimeStats {
+    regimeCacheHitPct?: number;
+    cacheState?: 'warm' | 'cold';
+    cacheWarmRemainingMs?: number;
+}
+/**
+ * Tracks cumulative prompt cache hit rate for the active model/compaction regime
+ * (rebasing automatically on model switch or compaction) plus warm/cold TTL status.
+ */
+export declare function computeCacheRegimeStats(params: {
+    conversationId: unknown;
+    modelName: string;
+    compactions: number;
+    sessionPromptTokens: number;
+    sessionCachedTokens: number;
+    lastCachedTokens: number;
+    lastUsageAt?: number;
+    now?: number;
+}): CacheRegimeStats;
 /** Clear cached per-conversation usage/timing (e.g. when Undo truncates transcript.jsonl). */
 export declare function clearConversationUsage(conversationId: unknown): void;
 //# sourceMappingURL=conversationUsage.d.ts.map

@@ -233,6 +233,27 @@ describe('compaction provider options', () => {
       });
   });
 
+  it('accepts max as a normal reasoning effort (offered by the settings UI) but not for compaction', () => {
+    for (const effort of ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+      expect(validateCustomModel({ ...model(), reasoningEffort: effort }).valid).toBe(true);
+    expect(validateCustomModel({ ...model(), compactionReasoningEffort: 'max' })).toMatchObject({
+      valid: false,
+      error: 'Invalid compactionReasoningEffort',
+    });
+  });
+
+  it('validates nativeRoles as unique orchestrator/executor entries', () => {
+    expect(validateCustomModel({ ...model(), nativeRoles: ['orchestrator'] }).valid).toBe(true);
+    expect(validateCustomModel({ ...model(), nativeRoles: ['executor'] }).valid).toBe(true);
+    expect(validateCustomModel({ ...model(), nativeRoles: ['orchestrator', 'executor'] }).valid).toBe(true);
+    for (const bad of [['orchestrator', 'orchestrator'], ['admin'], ['orchestrator', 'executor', 'extra'], 'orchestrator']) {
+      expect(validateCustomModel({ ...model(), nativeRoles: bad })).toMatchObject({
+        valid: false,
+        error: 'nativeRoles must contain unique values from orchestrator and executor',
+      });
+    }
+  });
+
   it('preserves the explicit override for provider-opaque gateway aliases only', () => {
     const gateway = model({ gateway: true, externalModelName: 'my-alias', thinkingBudget: 30000 });
     expect(applyRequestOptions({ generationConfig: { temperature: 0.2 } }, gateway, 'google', false, 'none')).toEqual({

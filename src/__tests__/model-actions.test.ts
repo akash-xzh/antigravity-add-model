@@ -439,6 +439,38 @@ describe('apiKeyLength, storage:reveal-api-key, and storage:sync-model-efforts',
     });
   });
 
+  it('retires the plain model when converting it into effort variants without existingVariantNames', () => {
+    const f = fixture();
+    f.actions['storage:save-custom-model']({
+      ...example,
+      name: 'models/gpt-5',
+      displayName: 'GPT-5',
+      apiKey: 'sk-super-secret-key',
+      customHeaders: { 'x-tenant': 'tenant-secret' },
+      contextWindow: 128000,
+      maxOutputTokens: 16384,
+      supportsVision: true,
+      providerName: 'My Provider',
+    });
+
+    const res = f.actions['storage:sync-model-efforts']({
+      baseModel: {
+        ...example,
+        name: 'models/gpt-5',
+        displayName: 'GPT-5',
+        apiKey: '********',
+        customHeaders: { 'x-tenant': '********' },
+        contextWindow: 128000,
+        maxOutputTokens: 16384,
+        providerName: 'My Provider',
+      },
+      efforts: ['low', 'high'],
+    }) as { success: boolean; count?: number };
+
+    expect(res).toEqual({ success: true, count: 2 });
+    expect(f.list().map((m) => m.name).sort()).toEqual(['models/gpt-5-high', 'models/gpt-5-low']);
+  });
+
   it('applies thinkingBudget and maxOutputTokens for non-openai formats in storage:sync-model-efforts', () => {
     const f = fixture();
     const res = f.actions['storage:sync-model-efforts']({
@@ -453,10 +485,10 @@ describe('apiKeyLength, storage:reveal-api-key, and storage:sync-model-efforts',
         contextWindow: 200000,
         maxOutputTokens: 8192,
       },
-      efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+      efforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
     }) as { success: boolean; count?: number };
 
-    expect(res).toEqual({ success: true, count: 5 });
+    expect(res).toEqual({ success: true, count: 6 });
     const list = f.list();
     expect(list.find((m) => m.name === 'models/claude-sonnet-minimal')).toMatchObject({
       displayName: 'Claude Sonnet (Minimal)',
@@ -481,6 +513,12 @@ describe('apiKeyLength, storage:reveal-api-key, and storage:sync-model-efforts',
       reasoningEffort: 'xhigh',
       thinkingBudget: 16384,
       maxOutputTokens: 17408,
+    });
+    expect(list.find((m) => m.name === 'models/claude-sonnet-max')).toMatchObject({
+      displayName: 'Claude Sonnet (Max)',
+      reasoningEffort: 'max',
+      thinkingBudget: 32768,
+      maxOutputTokens: 33792,
     });
   });
 

@@ -245,13 +245,17 @@ function mapGeminiToOpenAI(geminiBody, modelName, stateKey = modelName) {
         const level = (thinkingConfig.thinkingLevel || thinkingConfig.thinking_level);
         if (typeof level === 'string') {
             const lower = level.toLowerCase();
-            if (lower === 'low')
+            if (lower === 'minimal')
+                payload.reasoning_effort = 'minimal';
+            else if (lower === 'low')
                 payload.reasoning_effort = 'low';
             else if (lower === 'medium')
                 payload.reasoning_effort = 'medium';
             else if (lower === 'high')
                 payload.reasoning_effort = 'high';
-            else if (lower === 'extra' || lower === 'max' || lower === 'xhigh')
+            else if (lower === 'max')
+                payload.reasoning_effort = 'max';
+            else if (lower === 'extra' || lower === 'xhigh')
                 payload.reasoning_effort = 'xhigh';
         }
     }

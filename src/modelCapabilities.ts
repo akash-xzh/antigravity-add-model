@@ -12,8 +12,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
-export type VariantEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type VariantEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface DetectedModelCapabilities {
   contextWindow?: number;
@@ -31,8 +31,8 @@ const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_LIMIT = 1_000_000_000;
 
-const VALID_EFFORTS = new Set<ReasoningEffort>(['none', 'minimal', 'low', 'medium', 'high', 'xhigh']);
-const VARIANT_EFFORTS = new Set<VariantEffort>(['minimal', 'low', 'medium', 'high', 'xhigh']);
+const VALID_EFFORTS = new Set<ReasoningEffort>(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+const VARIANT_EFFORTS = new Set<VariantEffort>(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 
 const VENDOR_HYPHEN_PREFIX_RE =
   /^(?:deepseek-ai|nvidia|minimaxai|minimax|qwen|zai-org|moonshotai|anthropic|openai|google|meta-llama|mistralai|stepfun|x-ai|baidu|xiaomi|alibaba|tencent|bytedance|cohere|upstage|together|fireworks|groq)-/i;
@@ -64,7 +64,7 @@ export function candidateModelSlugs(modelId: string): string[] {
 function normalizeEffort(value: unknown): ReasoningEffort | undefined {
   if (typeof value !== 'string') return undefined;
   const low = value.toLowerCase().trim();
-  if (low === 'max' || low === 'extra') return 'xhigh';
+  if (low === 'extra') return 'xhigh';
   return VALID_EFFORTS.has(low as ReasoningEffort) ? (low as ReasoningEffort) : undefined;
 }
 

@@ -27,6 +27,8 @@ export declare function beginDiagnosticRequest(input: {
         inputTokens?: number;
         outputTokens?: number;
         cachedTokens?: number;
+        cacheWriteTokens?: number;
+        cacheWriteTiers?: Record<string, number>;
     };
     observe(value: unknown, format: "openai" | "anthropic" | "google"): void;
     finish(result: {

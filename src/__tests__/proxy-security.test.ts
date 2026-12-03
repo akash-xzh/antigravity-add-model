@@ -15,6 +15,7 @@ import * as modelCatalog from '../proxy/modelCatalog';
 import * as modelIdentity from '../modelIdentity';
 import * as customRequest from '../proxy/customRequest';
 import * as modelStore from '../modelStore';
+import * as cryptoStore from '../cryptoStore';
 import * as schemaValidator from '../schemaValidator';
 import * as subagentRouting from '../proxy/subagentRouting';
 import * as subagentModels from '../proxy/subagentModels';
@@ -56,7 +57,7 @@ function request(port: number, target: string, headers: Record<string, string> =
   });
 }
 
-async function fixture(options: ProxyStartOptions = {}) {
+async function fixture(options: ProxyStartOptions = {}, overrides: Record<string, unknown> = {}) {
   const directory = fs.mkdtempSync(path.join(tmpdir(), 'agy-security-'));
   directories.push(directory);
   const calls: { path: string; authorization?: string; body: string }[] = [];
@@ -121,7 +122,7 @@ async function fixture(options: ProxyStartOptions = {}) {
     './proxy/customRequest': customRequest,
     './modelStore': modelStore,
     './schemaValidator': schemaValidator,
-    './cryptoStore': { decryptModels: (models: unknown) => models },
+    './cryptoStore': { decryptModels: (models: unknown) => models, removePlaintextBackup: () => false },
     './proxy/subagentRouting': subagentRouting,
     './proxy/subagentModels': subagentModels,
     './proxy/googlePoolFailover': googlePoolFailover,
@@ -132,10 +133,8 @@ async function fixture(options: ProxyStartOptions = {}) {
     './proxy/conversationUsage': conversationUsage,
     './proxy/cloudCodeRouting': {},
     './proxy/loopbackSecurity': loopbackSecurity,
-    './proxy/listen': {
-      getRequiredProxyPort: () => undefined,
-      listenProxy: (server: http.Server) => listenProxy(server, 0),
-    },
+    './proxy/listen': { getRequiredProxyPort: () => undefined, listenProxy: (server: http.Server) => listenProxy(server, 0) },
+    ...overrides,
   };
   const module = {
     exports: {} as {
@@ -160,7 +159,7 @@ async function fixture(options: ProxyStartOptions = {}) {
   proxies.push(module.exports);
   const management = vi.fn(() => false);
   const port = await module.exports.startProxy({ dataDirectory: directory, handleManagement: management, ...options });
-  return { ...module.exports, port, lsPort, calls, downloads, management };
+  return { ...module.exports, port, lsPort, calls, downloads, management, directory };
 }
 
 const generationRoute = '/v1beta/models/security-fixture:generateContent';
@@ -384,6 +383,82 @@ describe('desktop proxy HTTP boundaries', () => {
     expect(res.status).toBe(200);
     const providerCall = app.calls.find((call) => call.path.startsWith('/provider'));
     expect(providerCall?.body).toContain('UTF-8 content: İstanbul 🚀');
+  });
+});
+
+describe('local text attachments', () => {
+  const attachment = (fileUri: string) => ({
+    contents: [{ role: 'user', parts: [{ fileData: { fileUri, mimeType: 'text/plain' } }] }],
+  });
+
+  it('never touches the filesystem for a file URL that names another host', async () => {
+    const touched: string[] = [];
+    const guarded =
+      (name: 'existsSync' | 'readFileSync') =>
+      (target: fs.PathLike, ...rest: unknown[]) => {
+        if (String(target).includes('untrusted-host')) {
+          touched.push(String(target));
+          if (name === 'existsSync') return false;
+          throw new Error('Unexpected filesystem I/O');
+        }
+        return (fs[name] as (...args: unknown[]) => unknown)(target, ...rest);
+      };
+    const app = await fixture(
+      {},
+      { fs: { ...fs, existsSync: guarded('existsSync'), readFileSync: guarded('readFileSync') } },
+    );
+    for (const fileUri of ['file:////untrusted-host/share/notes.txt', 'file://untrusted-host/share/notes.txt'])
+      await request(app.port, generationRoute, {}, attachment(fileUri));
+    expect(touched).toEqual([]);
+    expect(app.calls.filter((call) => call.path.startsWith('/provider'))).toHaveLength(0);
+  });
+
+  it('still sends the text of a local attachment to the selected provider', async () => {
+    const app = await fixture();
+    const directory = fs.mkdtempSync(path.join(tmpdir(), 'agy-security-'));
+    directories.push(directory);
+    const file = path.join(directory, 'local notes.txt');
+    fs.writeFileSync(file, 'synthetic attachment text');
+    expect((await request(app.port, generationRoute, {}, attachment(url.pathToFileURL(file).href))).status).toBe(200);
+    expect(app.calls.find((call) => call.path.startsWith('/provider'))?.body).toContain('synthetic attachment text');
+  });
+});
+
+describe('stored credential upkeep', () => {
+  it('re-protects credentials kept in the retired readable form and drops the readable backup', async () => {
+    const app = await fixture({}, { './cryptoStore': cryptoStore });
+    cryptoStore.configureCredentialDirectory(app.directory);
+    const file = path.join(app.directory, 'custom_models.json');
+    const retired = (value: string) => `fallback:${Buffer.from(value).toString('base64')}`;
+    const model = JSON.parse(fs.readFileSync(file, 'utf8')).models[0];
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        models: [
+          {
+            ...model,
+            apiKey: retired('retired-form-key'),
+            encrypted: true,
+            customHeaders: { 'X-Extra': retired('retired-form-header') },
+            encryptedHeaders: true,
+          },
+        ],
+      }),
+    );
+    fs.writeFileSync(
+      `${file}.bak`,
+      JSON.stringify({ models: [{ ...model, apiKey: 'readable-key', encrypted: false }] }),
+    );
+
+    for (let round = 0; round < 2; round++) {
+      expect((await request(app.port, generationRoute, {}, prompt)).status).toBe(200);
+      expect(app.calls.at(-1)?.authorization).toBe('Bearer retired-form-key');
+    }
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')).models[0];
+    expect(saved.apiKey).toMatch(/^local-gcm:/);
+    expect(saved.customHeaders['X-Extra']).toMatch(/^local-gcm:/);
+    expect(cryptoStore.decryptString(saved.customHeaders['X-Extra'])).toBe('retired-form-header');
+    expect(fs.existsSync(`${file}.bak`)).toBe(false);
   });
 });
 

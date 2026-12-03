@@ -1,3 +1,6 @@
+export declare const DEFAULT_CIRCUIT_BREAKER_ENABLED = true;
+export declare const DEFAULT_CIRCUIT_BREAKER_FAILURE_THRESHOLD = 3;
+export declare const DEFAULT_CIRCUIT_BREAKER_COOLDOWN_MS = 30000;
 export interface CircuitBreakerOptions {
     enabled?: boolean;
     failureThreshold?: number;

@@ -6,6 +6,8 @@ import type { CustomModel } from './proxy';
  * still stop after replying "OK", so the larger limit does not raise their cost.
  */
 export declare const GENERATION_PROBE_OUTPUT_TOKENS = 1024;
+/** Extracts a concise, human-readable error message from an upstream API error body. */
+export declare function extractApiErrorMessage(rawBody: string): string;
 /** Explicitly invoked only. One short generation; no retries, tools, user prompt or fallback models. */
 export declare function runGenerationProbe(input: CustomModel): Promise<{
     success: boolean;

@@ -2,6 +2,9 @@ import * as http from 'http';
 import type { CustomModel } from '../proxy';
 import { GeminiBody } from './requestOptions';
 import { subagentRouting } from './subagentRouting';
+export declare const DEFAULT_REQUEST_TIMEOUT_MS = 120000;
+export declare const DEFAULT_IDLE_TIMEOUT_MS = 30000;
+export declare const DEFAULT_MAX_RETRIES = 3;
 export interface CompactionEvent {
     conversationId?: string;
     modelName: string;
