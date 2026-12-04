@@ -81,11 +81,11 @@ function extractMainJsIdentifiers(source: string): ExtractedIdentifiers | null {
   const h0cSlice = source.slice(Math.max(0, groupIdx - 3500), groupIdx);
   const subMatch = h0cSlice.match(
     new RegExp(
-      `${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{title:[A-Za-z0-9_$]+\\.base\\},\\s*${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{selected:[A-Za-z0-9_$]+,disabled:[A-Za-z0-9_$]+`,
+      `${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{title:[A-Za-z0-9_$.]+\\.base\\},\\s*${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{selected:[A-Za-z0-9_$.]+,disabled:[A-Za-z0-9_$.]+`,
     ),
   );
   const contentMatch = h0cSlice.match(
-    new RegExp(`${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{side:"right",align:"start"`),
+    new RegExp(`${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{side:"right",\\s*align:"start"`),
   );
   const menuItemMatch = h0cSlice.match(
     new RegExp(`${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\s*\\{"data-testid":"model-selector-item"`),
@@ -120,10 +120,10 @@ function extractMainJsIdentifiers(source: string): ExtractedIdentifiers | null {
     k0cSlice.match(new RegExp(`&&${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),null\\)`));
   const separatorComp = sepMatch ? sepMatch[1] : '';
 
-  // Dynamically extract the effort parser helper (e.g. bW=a=>hSb.get(a.value)??jSb(a.label))
-  // so renamed builds never inject a hardcoded undefined identifier.
+  // Dynamically extract the effort parser helper (e.g. bV=a=>{if(!a.isCustom)return Pkc.get(a.value)??Rkc(a.label)}
+  // or older bW=a=>hSb.get(a.value)??jSb(a.label)) so renamed builds never inject a hardcoded undefined identifier.
   const effortParserDefMatch = source.match(
-    /(?:^|[,;\n\r\s])(?:(?:var|let|const)\s+)?([A-Za-z0-9_$]+)=([A-Za-z0-9_$]+)=>[A-Za-z0-9_$]+\.get\(\2\.value\)\?\?[A-Za-z0-9_$]+\(\2\.label\)/,
+    /(?:^|[,;\n\r\s])(?:(?:var|let|const)\s+)?([A-Za-z0-9_$]+)=([A-Za-z0-9_$]+)=>(?:\{if\(!\2\.isCustom\)return\s+)?[A-Za-z0-9_$]+\.get\(\2\.value\)\?\?[A-Za-z0-9_$]+\(\2\.label\)\}?/,
   );
   const effortParserCallMatch = effortParserDefMatch
     ? null
@@ -192,10 +192,21 @@ export function patchMainJsModelSelector(
   // user-supplied model/provider names never expand and corrupt `/main.js`.
   let code = source.replace(j0cFullMatch, () => replacement);
   // Ensure h0c's nested effort submenu also uses collisionBoundary:"viewport" so it opens to the right of the provider submenu instead of flipping left into the main menu
-  const effortSubPattern = `${R}.createElement(${yW},{side:"right",align:"start",className:"min-w-40"}`;
+  const effortSubRe = new RegExp(
+    `${escapeRegExp(R)}\\.createElement\\(${escapeRegExp(yW)},\\{side:"right",\\s*align:"start",className:"min-w-40"\\}`,
+  );
   const effortSubReplacement = `${R}.createElement(${yW},{side:"right",align:"start",collisionBoundary:"viewport",className:"min-w-40"}`;
-  if (code.includes(effortSubPattern)) {
-    code = code.replace(effortSubPattern, () => effortSubReplacement);
+  if (effortSubRe.test(code)) {
+    code = code.replace(effortSubRe, () => effortSubReplacement);
+  }
+  // Remove `if(!a.isCustom)` guard inside the effort parser helper (e.g. bV) so custom models display dimmed effort labels in the trigger button
+  if (effortParserFn) {
+    const customGuardRe = new RegExp(
+      `(${escapeRegExp(effortParserFn)}=([A-Za-z0-9_$]+)=>\\{)if\\(!\\2\\.isCustom\\)(return\\s+[A-Za-z0-9_$]+\\.get\\(\\2\\.value\\)\\?\\?[A-Za-z0-9_$]+\\(\\2\\.label\\)\\})`,
+    );
+    if (customGuardRe.test(code)) {
+      code = code.replace(customGuardRe, '$1$3');
+    }
   }
   /**
    * Effort tables the native picker holds only for its own models. Without them the effort of a
