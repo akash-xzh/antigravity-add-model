@@ -36,6 +36,26 @@ window.addEventListener('DOMContentLoaded', () => {
     let filterMode = 'all';
     let selectedProviderKey = '';
     let rightPaneMode = 'detail';
+    const readUiPref = (key, fallback) => {
+        try {
+            return window.localStorage?.getItem(key) || fallback;
+        }
+        catch {
+            return fallback;
+        }
+    };
+    const writeUiPref = (key, val) => {
+        try {
+            window.localStorage?.setItem(key, val);
+        }
+        catch { }
+    };
+    let connCardCollapsed = readUiPref('agy_prov_conn_collapsed', '0') === '1';
+    let modelListDensity = readUiPref('agy_prov_model_density', 'normal') === 'compact' ? 'compact' : 'normal';
+    let modelListSort = (() => {
+        const v = readUiPref('agy_prov_model_sort', 'default');
+        return v === 'name' || v === 'enabled' || v === 'latency' ? v : 'default';
+    })();
     let apiKeyVisible = false;
     let revealedApiKey = null;
     let revealedApiKeyForModel = '';
@@ -220,7 +240,7 @@ window.addEventListener('DOMContentLoaded', () => {
       #agy-custom-models-section [hidden],#agy-modal-overlay [hidden]{display:none!important}
       #agy-custom-models-section{margin:24px 0;padding:20px;border:1px solid var(--agy-bdr);border-radius:12px;background:var(--agy-card);min-width:0;animation:agy-pane-in 240ms cubic-bezier(.16,1,.3,1) both}
       #agy-custom-models-section[data-fullwidth="true"]{margin:0;padding:52px 28px 32px;border:0;border-radius:0;background:transparent;width:100%;max-width:none;min-height:100%;box-sizing:border-box}
-      #agy-custom-models-section[data-fullwidth="true"] .zc-split-card{min-height:calc(100vh - 230px);grid-template-columns:240px minmax(0,1fr)}
+      #agy-custom-models-section[data-fullwidth="true"] .zc-split-card{height:clamp(480px,calc(100vh - 230px),780px);max-height:calc(100vh - 210px);grid-template-columns:242px minmax(0,1fr)}
       #agy-providers-banner{margin:18px 0;padding:14px 16px;border-radius:10px;border:1px solid var(--border,color-mix(in srgb,currentColor 12%,transparent));background:var(--card,color-mix(in srgb,currentColor 4%,transparent));display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font:13px/1.45 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;color:var(--foreground,inherit);animation:agy-pane-in 220ms cubic-bezier(.16,1,.3,1) both}
       #agy-providers-banner .agy-btn{appearance:none;font:inherit;font-size:12.5px;font-weight:600;padding:6px 13px;border-radius:8px;border:1px solid var(--primary,#f4f4f5);background:var(--primary,#f4f4f5);color:var(--primary-foreground,#09090b);cursor:pointer;white-space:nowrap;transition:filter .13s ease,transform .1s ease}
       #agy-providers-banner .agy-btn:hover{filter:brightness(.93)}
@@ -245,42 +265,83 @@ window.addEventListener('DOMContentLoaded', () => {
       .agy-muted{color:var(--agy-muted-fg);font-size:12px;overflow-wrap:anywhere}
       .agy-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
       /* Native two-pane Models UI */
-      .zc-split-card{overflow:hidden;border-radius:12px;border:1px solid var(--agy-bdr);background:var(--agy-card);color:var(--agy-card-fg);display:grid;grid-template-columns:220px minmax(0,1fr);min-height:460px;margin-top:10px;transition:background-color .2s ease,border-color .2s ease}
-      .zc-sidebar{border-right:1px solid var(--agy-bdr);background:color-mix(in srgb,var(--agy-muted-bg) 60%,var(--agy-card));padding:10px 8px;display:flex;flex-direction:column;gap:12px;min-width:0;transition:background-color .2s ease,border-color .2s ease}
+      .zc-split-card{position:relative;isolation:isolate;contain:paint;overflow:hidden;border-radius:14px;border:1px solid color-mix(in srgb,var(--agy-fg) 10%,var(--agy-bdr));background:var(--agy-card);color:var(--agy-card-fg);display:grid;grid-template-columns:236px minmax(0,1fr);height:560px;margin-top:10px;box-shadow:0 12px 32px rgba(0,0,0,.22);transition:background-color .2s ease,border-color .2s ease}
+      .zc-sidebar{border-right:1px solid color-mix(in srgb,var(--agy-fg) 9%,var(--agy-bdr));background:color-mix(in srgb,var(--agy-bg) 34%,var(--agy-card));padding:0;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;contain:layout paint;transition:background-color .2s ease,border-color .2s ease}
+      .zc-sidebar-top{padding:10px 10px 8px;border-bottom:1px solid color-mix(in srgb,var(--agy-fg) 8%,var(--agy-bdr));display:flex;align-items:center;justify-content:space-between;gap:6px;flex-shrink:0}
+      .zc-sidebar-summary{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;color:var(--agy-muted-fg)}
+      .zc-sidebar-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:8px 7px 14px;display:flex;flex-direction:column;gap:10px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--agy-fg) 16%,transparent) transparent}
+      .zc-sidebar-scroll::-webkit-scrollbar,.zc-models-scroll::-webkit-scrollbar{width:5px}
+      .zc-sidebar-scroll::-webkit-scrollbar-track,.zc-models-scroll::-webkit-scrollbar-track{background:transparent}
+      .zc-sidebar-scroll::-webkit-scrollbar-thumb,.zc-models-scroll::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--agy-fg) 16%,transparent);border-radius:999px}
+      .zc-sidebar-scroll::-webkit-scrollbar-thumb:hover,.zc-models-scroll::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--agy-fg) 28%,transparent)}
       .zc-nav-group{display:flex;flex-direction:column;gap:2px}
-      .zc-nav-group-title{font-size:11px;font-weight:600;color:var(--agy-muted-fg);padding:4px 8px;letter-spacing:.02em;text-transform:uppercase;opacity:.82}
-      .zc-nav-item{appearance:none;display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border-radius:8px;border:0;background:transparent;color:var(--agy-muted-fg);font:inherit;font-size:12.5px;font-weight:500;text-align:left;cursor:pointer;transition:background .14s ease,color .14s ease,transform .1s ease}
+      .zc-nav-group-title{font-size:10.5px;font-weight:600;color:var(--agy-muted-fg);padding:3px 7px;letter-spacing:.04em;text-transform:uppercase;opacity:.78}
+      .zc-nav-item{appearance:none;display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border-radius:8px;border:0;background:transparent;color:var(--agy-muted-fg);font:inherit;font-size:12.5px;font-weight:500;text-align:left;cursor:pointer;transition:background .14s ease,color .14s ease,transform .1s ease}
       .zc-nav-item:hover{background:color-mix(in srgb,var(--agy-fg) 6%,transparent);color:var(--agy-fg)}
       .zc-nav-item:active{transform:scale(.985)}
-      .zc-nav-item.active{background:var(--agy-acc);color:var(--agy-acc-fg);font-weight:600}
+      .zc-nav-item.active{background:color-mix(in srgb,var(--agy-fg) 10%,transparent);color:var(--agy-fg);font-weight:600}
       .zc-nav-name{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      .zc-nav-count{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:var(--agy-muted-fg);flex-shrink:0}
-      .zc-badge{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:6px;font-size:10px;font-weight:700;color:#09090b;flex-shrink:0;letter-spacing:-.02em}
-      .zc-badge-lg{width:24px;height:24px;font-size:11px}
-      .zc-badge-xl{width:34px;height:34px;border-radius:8px;font-size:12px}
-      .zc-detail{position:relative;min-width:0;padding:18px 20px 64px;display:flex;flex-direction:column;gap:16px;animation:agy-pane-in 210ms cubic-bezier(.16,1,.3,1) both}
-      .zc-detail-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-      .zc-detail-title{display:flex;align-items:center;gap:9px;min-width:0}
+      .zc-nav-count{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;color:var(--agy-muted-fg);flex-shrink:0;font-variant-numeric:tabular-nums;opacity:.82}
+      .zc-badge{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;font-size:10px;font-weight:600;flex-shrink:0;letter-spacing:-.01em}
+      .zc-badge-lg{width:34px;height:34px;border-radius:10px;font-size:12px;font-weight:700}
+      .zc-badge-xl{width:34px;height:34px;border-radius:9px;font-size:12px}
+      .zc-detail{position:relative;min-width:0;min-height:0;overflow:hidden;padding:16px 20px 14px;display:flex;flex-direction:column;gap:12px;background:var(--agy-card);animation:agy-pane-in 210ms cubic-bezier(.16,1,.3,1) both}
+      .zc-detail-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--agy-bdr);flex-shrink:0}
+      .zc-detail-title{display:flex;align-items:center;gap:11px;min-width:0}
+      .zc-detail-title-col{display:flex;flex-direction:column;gap:2px;min-width:0}
+      .zc-detail-title-row{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
       .zc-detail-title h3{font-size:15px;font-weight:600;color:var(--agy-fg);margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .zc-detail-host{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:var(--agy-muted-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .zc-detail-head-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
-      .zc-conn-fields{display:flex;flex-direction:column;gap:10px}
-      .zc-field-row{display:flex;flex-direction:column;gap:4px}
-      .zc-field-label{font-size:12px;color:var(--agy-muted-fg);font-weight:500}
+      .zc-conn-card{border-radius:11px;border:1px solid var(--agy-bdr);background:color-mix(in srgb,var(--agy-fg) 2.5%,var(--agy-card));overflow:hidden;flex-shrink:0;transition:border-color .15s ease}
+      .zc-conn-head{appearance:none;width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 13px;border:0;background:transparent;color:var(--agy-fg);font:inherit;text-align:left;cursor:pointer;transition:background .14s ease}
+      .zc-conn-head:hover{background:color-mix(in srgb,var(--agy-fg) 4%,transparent)}
+      .zc-conn-head-left{display:flex;align-items:center;gap:7px;min-width:0}
+      .zc-conn-chevron{display:inline-flex;color:var(--agy-muted-fg);transition:transform .16s ease;flex-shrink:0}
+      .zc-conn-card[data-collapsed="true"] .zc-conn-chevron{transform:rotate(-90deg)}
+      .zc-conn-title{font-size:12px;font-weight:600;color:var(--agy-fg);white-space:nowrap}
+      .zc-conn-summary{font-size:11px;color:var(--agy-muted-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .zc-conn-enc{font-size:10.5px;color:var(--agy-muted-fg);opacity:.8;flex-shrink:0}
+      .zc-conn-fields{display:flex;flex-direction:column;gap:10px;padding:11px 13px 13px;border-top:1px solid var(--agy-bdr)}
+      .zc-conn-card[data-collapsed="true"] .zc-conn-fields{display:none}
+      .zc-conn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+      @media (max-width:680px){.zc-conn-grid{grid-template-columns:1fr}}
+      .zc-field-row{display:flex;flex-direction:column;gap:4px;min-width:0}
+      .zc-field-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+      .zc-field-label{font-size:11.5px;color:var(--agy-muted-fg);font-weight:500}
+      .zc-copy-btn{appearance:none;border:0;background:transparent;color:var(--agy-muted-fg);font:inherit;font-size:11px;padding:1px 5px;border-radius:4px;cursor:pointer;transition:color .12s ease,background .12s ease}
+      .zc-copy-btn:hover{color:var(--agy-fg);background:var(--agy-acc)}
       .zc-input-wrap{position:relative;display:flex;align-items:center}
-      #agy-custom-models-section .zc-input{font:inherit;font-size:12.5px;width:100%;height:34px;padding:0 11px;border-radius:8px;border:1px solid var(--agy-bdr);background:var(--agy-inp);color:var(--agy-fg);outline:none;transition:border-color .14s ease,background-color .16s ease,box-shadow .14s ease}
-      #agy-custom-models-section .zc-input.zc-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+      #agy-custom-models-section .zc-input{font:inherit;font-size:12px;width:100%;height:33px;padding:0 10px;border-radius:8px;border:1px solid var(--agy-bdr);background:color-mix(in srgb,var(--agy-bg) 28%,var(--agy-card));color:var(--agy-fg);outline:none;transition:border-color .14s ease,background-color .16s ease,box-shadow .14s ease}
+      #agy-custom-models-section .zc-input.zc-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px}
       #agy-custom-models-section .zc-input:hover{border-color:var(--agy-bdr-hi)}
-      #agy-custom-models-section .zc-input:focus{background:var(--agy-bg);border-color:var(--agy-ring);box-shadow:0 0 0 2px color-mix(in srgb,var(--agy-ring) 22%,transparent)}
+      #agy-custom-models-section .zc-input:focus{background:color-mix(in srgb,var(--agy-bg) 42%,var(--agy-card));border-color:var(--agy-ring);box-shadow:0 0 0 2px color-mix(in srgb,var(--agy-ring) 22%,transparent)}
       #agy-custom-models-section select.zc-input{padding-right:28px;cursor:pointer}
       #agy-custom-models-section select.zc-input option{background:var(--agy-pop);color:var(--agy-pop-fg)}
       .zc-eye-btn{position:absolute;right:5px;top:50%;transform:translateY(-50%)}
-      .zc-models-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap}
-      .zc-model-list{overflow:visible;border-radius:8px;border:1px solid var(--agy-bdr);background:color-mix(in srgb,var(--agy-bg) 42%,var(--agy-card))}
-      .zc-model-list .agy-row{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;border:0;border-bottom:1px solid var(--agy-bdr);border-radius:0;padding:8px 11px;margin:0;background:transparent;min-width:0;font-size:12.5px;transition:background .14s ease;animation:agy-row-in 200ms cubic-bezier(.16,1,.3,1) both}
-      .zc-model-list .agy-row:first-child{border-radius:7px 7px 0 0}
-      .zc-model-list .agy-row:last-child{border-bottom:0;border-radius:0 0 7px 7px}
-      .zc-model-list .agy-row:only-child{border-radius:7px}
-      .zc-model-list .agy-row:hover{background:color-mix(in srgb,var(--agy-fg) 4.5%,transparent)}
+      .zc-models-sec{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden}
+      .zc-models-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;flex-wrap:nowrap;flex-shrink:0;min-width:0}
+      .zc-models-head-left{display:flex;align-items:center;gap:6px;min-width:0;flex-shrink:1}
+      .zc-models-controls{display:inline-flex;align-items:center;gap:6px;margin-left:auto;flex-shrink:0}
+      #agy-custom-models-section .zc-models-controls .agy-btn{height:27px;padding:0 9px;font-size:11.5px;line-height:1;white-space:nowrap;border-radius:7px}
+      .zc-mini-select{appearance:none;font:inherit;font-size:11px;height:27px;padding:0 20px 0 8px;border-radius:7px;border:1px solid var(--agy-bdr);background:color-mix(in srgb,var(--agy-fg) 3%,var(--agy-card)) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='%238e97ab' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 5px center;color:var(--agy-fg);cursor:pointer;outline:none;transition:border-color .13s ease;flex-shrink:0}
+      .zc-mini-select:hover{border-color:var(--agy-bdr-hi)}
+      .zc-mini-select option{background:var(--agy-pop);color:var(--agy-pop-fg)}
+      .zc-density-seg{display:inline-flex;align-items:center;height:27px;padding:2px;gap:2px;border-radius:7px;border:1px solid var(--agy-bdr);background:color-mix(in srgb,var(--agy-bg) 28%,var(--agy-card));flex-shrink:0}
+      .zc-density-btn{appearance:none;border:0;background:transparent;color:var(--agy-muted-fg);font:inherit;font-size:11px;font-weight:500;height:21px;padding:0 7px;border-radius:5px;cursor:pointer;transition:background .12s ease,color .12s ease;white-space:nowrap}
+      .zc-density-btn:hover{color:var(--agy-fg)}
+      .zc-density-btn.active{background:var(--agy-acc);color:var(--agy-acc-fg);font-weight:600}
+      .zc-models-scroll-wrap{position:relative;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden;contain:layout paint}
+      .zc-models-scroll-wrap::before{content:"";position:absolute;top:0;left:0;right:6px;height:22px;pointer-events:none;z-index:4;background:linear-gradient(to bottom,var(--agy-card) 0%,transparent 100%);opacity:0;transition:opacity .16s ease}
+      .zc-models-scroll-wrap[data-scrolled="true"]::before{opacity:1}
+      .zc-models-scroll-wrap::after{content:"";position:absolute;bottom:0;left:0;right:6px;height:22px;pointer-events:none;z-index:4;background:linear-gradient(to top,var(--agy-card) 0%,transparent 100%)}
+      .zc-models-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:2px 3px 64px 0;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--agy-fg) 16%,transparent) transparent}
+      .zc-model-list{display:flex;flex-direction:column;gap:6px;overflow:visible;border:0;background:transparent}
+      .zc-model-list[data-density="compact"]{gap:4px}
+      .zc-model-list .agy-row{display:flex;flex-wrap:nowrap;align-items:center;gap:10px;border:1px solid var(--agy-bdr);border-radius:10px;padding:10px 13px;margin:0;background:color-mix(in srgb,var(--agy-fg) 2.5%,var(--agy-card));min-width:0;font-size:12.5px;transition:background .14s ease,border-color .14s ease;animation:agy-row-in 200ms cubic-bezier(.16,1,.3,1) both}
+      .zc-model-list[data-density="compact"] .agy-row{padding:6px 10px;border-radius:8px;gap:8px;font-size:12px}
+      .zc-model-list[data-density="compact"] .agy-row-meta{display:none}
+      .zc-model-list .agy-row:hover{background:color-mix(in srgb,var(--agy-fg) 5.5%,var(--agy-card));border-color:var(--agy-bdr-hi)}
       .zc-icon-btn{appearance:none;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border-radius:6px;border:0;background:transparent;color:var(--agy-muted-fg);cursor:pointer;flex-shrink:0;transition:background .13s ease,color .13s ease,transform .1s ease}
       .zc-icon-btn:hover:not(:disabled){background:var(--agy-acc);color:var(--agy-acc-fg)}
       .zc-icon-btn:active:not(:disabled){transform:scale(.94)}
@@ -1374,6 +1435,46 @@ window.addEventListener('DOMContentLoaded', () => {
             h = (h * 31 + clean.charCodeAt(i)) >>> 0;
         return { text, color: palette[h % palette.length] };
     }
+    function applyGlassBadge(el, color) {
+        el.style.background = `color-mix(in srgb, ${color} 15%, transparent)`;
+        el.style.color = color;
+        el.style.border = `1px solid color-mix(in srgb, ${color} 32%, transparent)`;
+    }
+    function countProviderModelGroups(gModels, groupLabel) {
+        const trimmedGroup = groupLabel.trim();
+        const groupSuffixRe = trimmedGroup
+            ? new RegExp(`\\s*\\(${trimmedGroup.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)\\s*$`, 'i')
+            : null;
+        const slots = [];
+        const effortSlots = new Map();
+        for (const model of gModels) {
+            const rawName = model.displayName || model.name;
+            const cleanName = rawName
+                .replace(/^⭐\s*/u, '')
+                .replace(/^[🟢🔴⚪🟡⭐\s•·|-]+(?:\[[^\]]+\]\s*)?[•·|-]?\s*/u, '')
+                .trim();
+            const effort = /\((minimal|low|medium|high|xhigh|extra|max)\)\s*$/i.exec(cleanName)?.[1];
+            const withoutEffort = effort ? cleanName.slice(0, cleanName.length - effort.length - 2).trim() : cleanName;
+            const shortName = groupSuffixRe
+                ? withoutEffort.replace(groupSuffixRe, '').trim() || withoutEffort
+                : withoutEffort;
+            if (effort) {
+                const slotKey = `${shortName.toLowerCase()}\0${(model.externalModelName || '').toLowerCase()}\0${(model.apiUrl || '').toLowerCase()}`;
+                const existing = effortSlots.get(slotKey);
+                if (existing) {
+                    existing.push(model);
+                    continue;
+                }
+                const created = [model];
+                effortSlots.set(slotKey, created);
+                slots.push(created);
+                continue;
+            }
+            slots.push([model]);
+        }
+        const enabled = slots.filter((variants) => variants.some((m) => m.enabled !== false)).length;
+        return { enabled, total: slots.length };
+    }
     function formatCompactContext(tokens) {
         if (!tokens || !Number.isFinite(tokens) || tokens <= 0)
             return '';
@@ -1469,6 +1570,7 @@ window.addEventListener('DOMContentLoaded', () => {
                 selectedProviderKey: effectiveSelectedKey,
                 rightPaneMode,
                 apiKeyVisible,
+                modelListSort,
             });
             if (background && snapshot === lastRenderedSnapshot)
                 return;
@@ -1498,6 +1600,12 @@ window.addEventListener('DOMContentLoaded', () => {
             const splitCard = element('div', 'zc-split-card');
             const sidebar = element('aside', 'zc-sidebar');
             sidebar.setAttribute('aria-label', 'Model providers');
+            const totalProviderCount = groupEntries.length;
+            const activeProviderCount = groupEntries.filter(([, gm]) => gm.some((m) => m.enabled !== false)).length;
+            const sidebarTop = element('div', 'zc-sidebar-top');
+            sidebarTop.append(element('span', 'zc-nav-group-title', 'Providers'), element('span', 'zc-sidebar-summary', `${totalProviderCount} · ${activeProviderCount} on`));
+            sidebar.append(sidebarTop);
+            const sidebarScroll = element('div', 'zc-sidebar-scroll');
             const customNavItems = [];
             const presetNavItems = [];
             for (const entry of groupEntries) {
@@ -1519,12 +1627,12 @@ window.addEventListener('DOMContentLoaded', () => {
                     navBtn.type = 'button';
                     navBtn.className = `zc-nav-item${rightPaneMode === 'detail' && key === selectedProviderKey ? ' active' : ''}`;
                     const badgeEl = element('span', 'zc-badge', badge.text);
-                    badgeEl.style.background = badge.color;
+                    applyGlassBadge(badgeEl, badge.color);
                     const nameEl = element('span', 'zc-nav-name', label);
-                    const enabledCount = gModels.filter((m) => m.enabled !== false).length;
-                    if (enabledCount === 0)
+                    const counts = countProviderModelGroups(gModels, label);
+                    if (counts.enabled === 0)
                         nameEl.style.opacity = '0.55';
-                    const countEl = element('span', 'zc-nav-count', String(enabledCount));
+                    const countEl = element('span', 'zc-nav-count', `${counts.enabled}/${counts.total}`);
                     navBtn.append(badgeEl, nameEl, countEl);
                     navBtn.addEventListener('click', () => {
                         selectedProviderKey = key;
@@ -1536,13 +1644,14 @@ window.addEventListener('DOMContentLoaded', () => {
                     });
                     navGroup.append(navBtn);
                 }
-                sidebar.append(navGroup);
+                sidebarScroll.append(navGroup);
             };
             appendSidebarGroup('Custom Providers', customNavItems);
             appendSidebarGroup('Preset Providers', presetNavItems);
             if (!groupEntries.length) {
-                sidebar.append(element('div', 'agy-muted', 'No providers yet.'));
+                sidebarScroll.append(element('div', 'agy-muted', 'No providers yet.'));
             }
+            sidebar.append(sidebarScroll);
             const detail = element('div', 'zc-detail');
             if (rightPaneMode === 'template-picker') {
                 const backRow = element('div', 'zc-detail-head');
@@ -1581,7 +1690,7 @@ window.addEventListener('DOMContentLoaded', () => {
                     card.className = 'zc-tpl-card';
                     const badge = providerBadgeMeta(preset.label || preset.id);
                     const badgeEl = element('span', 'zc-badge zc-badge-xl', badge.text);
-                    badgeEl.style.background = badge.color;
+                    applyGlassBadge(badgeEl, badge.color);
                     card.append(badgeEl, element('span', 'zc-nav-name', preset.label || preset.id), makeSvgIcon('<path d="m9 18 6-6-6-6"/>', 15));
                     card.addEventListener('click', () => {
                         rightPaneMode = 'detail';
@@ -1602,15 +1711,27 @@ window.addEventListener('DOMContentLoaded', () => {
                 const groupKey = `${groupDisplayName}\n${first.apiUrl}`;
                 const fullGroupModels = allModelsByGroupKey.get(groupKey) || modelsInGroup;
                 const groupStatus = statusNode();
-                // ZCode Provider Header (o8n)
+                // Provider Header
                 const head = element('div', 'zc-detail-head');
                 const headLeft = element('div', 'zc-detail-title');
                 const badge = providerBadgeMeta(groupDisplayName);
                 const badgeEl = element('span', 'zc-badge zc-badge-lg', badge.text);
-                badgeEl.style.background = badge.color;
+                applyGlassBadge(badgeEl, badge.color);
                 const headingText = groupDisplayName;
-                const enabledInGroup = modelsInGroup.filter((m) => m.enabled !== false).length;
-                headLeft.append(badgeEl, element('h3', '', headingText), element('span', 'zc-ctx-badge', `${enabledInGroup}/${modelsInGroup.length} on`));
+                const detailCounts = countProviderModelGroups(modelsInGroup, groupDisplayName);
+                const titleCol = element('div', 'zc-detail-title-col');
+                const titleRow = element('div', 'zc-detail-title-row');
+                titleRow.append(element('h3', '', headingText), element('span', 'zc-ctx-badge', `${detailCounts.enabled}/${detailCounts.total} on`));
+                titleCol.append(titleRow);
+                let hostText = first.apiUrl || '';
+                try {
+                    if (hostText)
+                        hostText = new URL(hostText).host;
+                }
+                catch { }
+                if (hostText)
+                    titleCol.append(element('span', 'zc-detail-host', hostText));
+                headLeft.append(badgeEl, titleCol);
                 const headActions = element('div', 'zc-detail-head-actions');
                 if (first.provider === 'custom') {
                     const renameBtn = button('Rename provider', () => {
@@ -1676,10 +1797,53 @@ window.addEventListener('DOMContentLoaded', () => {
                 headActions.append(groupToggle);
                 head.append(headLeft, headActions);
                 detail.append(head, groupStatus);
-                // ZCode Connection Fields (s8n + c8n): Base URL, API format, API Key
+                // Collapsible Connection & Credentials Card
+                const connCard = element('section', 'zc-conn-card');
+                connCard.dataset.collapsed = String(connCardCollapsed);
+                const connHead = document.createElement('button');
+                connHead.type = 'button';
+                connHead.className = 'zc-conn-head';
+                const connHeadLeft = element('div', 'zc-conn-head-left');
+                const connChev = element('span', 'zc-conn-chevron');
+                connChev.append(makeSvgIcon('<path d="m6 9 6 6 6-6"/>', 14));
+                const fmtSummaryMap = {
+                    openai: 'Chat Completions',
+                    anthropic: 'Anthropic Messages',
+                    'openai-responses': 'Responses API',
+                    google: 'Google Gemini',
+                };
+                const currentFmtLabel = fmtSummaryMap[first.apiFormat || 'openai'] || 'Chat Completions';
+                const hasKeySet = Boolean(first.apiKey && first.apiKey !== 'none');
+                const connSummary = element('span', 'zc-conn-summary', `· ${currentFmtLabel}${hasKeySet ? ' · Key set' : ''}`);
+                connSummary.style.display = connCardCollapsed ? '' : 'none';
+                connHeadLeft.append(connChev, element('span', 'zc-conn-title', 'Connection & Credentials'), connSummary);
+                connHead.append(connHeadLeft, element('span', 'zc-conn-enc', hasKeySet ? 'Encrypted locally' : 'No key'));
+                connHead.addEventListener('click', () => {
+                    connCardCollapsed = !connCardCollapsed;
+                    writeUiPref('agy_prov_conn_collapsed', connCardCollapsed ? '1' : '0');
+                    connCard.dataset.collapsed = String(connCardCollapsed);
+                    connSummary.style.display = connCardCollapsed ? '' : 'none';
+                });
+                connCard.append(connHead);
                 const connFields = element('div', 'zc-conn-fields');
                 const urlRow = element('div', 'zc-field-row');
-                urlRow.append(element('label', 'zc-field-label', 'Base URL'));
+                const urlHead = element('div', 'zc-field-head');
+                urlHead.append(element('label', 'zc-field-label', 'Base URL'));
+                const copyUrlBtn = document.createElement('button');
+                copyUrlBtn.type = 'button';
+                copyUrlBtn.className = 'zc-copy-btn';
+                copyUrlBtn.textContent = 'Copy';
+                copyUrlBtn.addEventListener('click', () => {
+                    if (!urlInput.value)
+                        return;
+                    void navigator.clipboard?.writeText(urlInput.value).catch(() => { });
+                    copyUrlBtn.textContent = 'Copied ✓';
+                    setTimeout(() => {
+                        copyUrlBtn.textContent = 'Copy';
+                    }, 1200);
+                });
+                urlHead.append(copyUrlBtn);
+                urlRow.append(urlHead);
                 const urlInput = document.createElement('input');
                 urlInput.type = 'text';
                 urlInput.className = 'zc-input zc-mono';
@@ -1837,14 +2001,58 @@ window.addEventListener('DOMContentLoaded', () => {
                 });
                 keyWrap.append(keyInput, eyeBtn);
                 keyRow.append(keyWrap);
-                connFields.append(urlRow, formatRow, keyRow);
-                detail.append(connFields);
-                // ZCode Models Section (l8n)
-                const modelsSec = element('div');
+                const connGrid = element('div', 'zc-conn-grid');
+                connGrid.append(formatRow, keyRow);
+                connFields.append(urlRow, connGrid);
+                connCard.append(connFields);
+                detail.append(connCard);
+                // Models Section (single-line pinned toolbar + faded independent scroll list)
+                const modelsSec = element('div', 'zc-models-sec');
                 const modelsHead = element('div', 'zc-models-head');
-                modelsHead.append(element('span', 'zc-field-label', 'Models'));
-                const modelsHeadBtns = element('div', 'zc-detail-head-actions');
-                modelsHeadBtns.append(button('Discover models', () => openModelModal(first, 'discover', { scopedToProvider: providersTabActive }), groupStatus), button('+ Add model', () => openModelModal(undefined, 'edit', {
+                const modelsHeadLeft = element('div', 'zc-models-head-left');
+                const sortSelect = document.createElement('select');
+                sortSelect.className = 'zc-mini-select';
+                sortSelect.title = 'Sort models';
+                sortSelect.setAttribute('aria-label', 'Sort models');
+                for (const [val, lbl] of [
+                    ['default', 'Default'],
+                    ['name', 'A–Z'],
+                    ['enabled', 'Enabled'],
+                    ['latency', 'Fastest'],
+                ]) {
+                    const opt = document.createElement('option');
+                    opt.value = val;
+                    opt.textContent = lbl;
+                    if (val === modelListSort)
+                        opt.selected = true;
+                    sortSelect.append(opt);
+                }
+                sortSelect.addEventListener('change', () => {
+                    modelListSort = sortSelect.value;
+                    writeUiPref('agy_prov_model_sort', modelListSort);
+                    void renderCustomModelsList();
+                });
+                const densitySeg = element('div', 'zc-density-seg');
+                const makeDensityBtn = (mode, lbl) => {
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.className = `zc-density-btn${modelListDensity === mode ? ' active' : ''}`;
+                    b.textContent = lbl;
+                    b.addEventListener('click', () => {
+                        modelListDensity = mode;
+                        writeUiPref('agy_prov_model_density', mode);
+                        modelsList.dataset.density = mode;
+                        for (const sib of Array.from(densitySeg.children)) {
+                            sib.classList.toggle('active', sib === b);
+                        }
+                    });
+                    return b;
+                };
+                densitySeg.append(makeDensityBtn('normal', 'Std'), makeDensityBtn('compact', 'Compact'));
+                modelsHeadLeft.append(element('span', 'zc-conn-title', 'Models'), element('span', 'zc-ctx-badge', `${detailCounts.total}`), sortSelect, densitySeg);
+                modelsHead.append(modelsHeadLeft);
+                const modelsHeadBtns = element('div', 'zc-models-controls');
+                modelsHeadBtns.append(button('Discover', () => openModelModal(first, 'discover', { scopedToProvider: providersTabActive }), groupStatus), button('+ Add', () => openModelModal(undefined, 'edit', {
                     provider: first.provider,
                     providerName: first.providerName,
                     apiUrl: first.apiUrl,
@@ -1855,7 +2063,13 @@ window.addEventListener('DOMContentLoaded', () => {
                 }), groupStatus));
                 modelsHead.append(modelsHeadBtns);
                 modelsSec.append(modelsHead);
+                const modelsScrollWrap = element('div', 'zc-models-scroll-wrap');
+                const modelsScroll = element('div', 'zc-models-scroll');
+                modelsScroll.addEventListener('scroll', () => {
+                    modelsScrollWrap.dataset.scrolled = modelsScroll.scrollTop > 2 ? 'true' : 'false';
+                });
                 const modelsList = element('div', 'zc-model-list');
+                modelsList.dataset.density = modelListDensity;
                 const formatEffortLabel = (eff) => {
                     const lower = eff.toLowerCase();
                     if (lower === 'xhigh')
@@ -1898,6 +2112,28 @@ window.addEventListener('DOMContentLoaded', () => {
                         }
                     }
                     slots.push({ key: model.name, shortName, variants: [parsed] });
+                }
+                if (modelListSort === 'name') {
+                    slots.sort((a, b) => a.shortName.localeCompare(b.shortName, undefined, { sensitivity: 'base' }));
+                }
+                else if (modelListSort === 'enabled') {
+                    slots.sort((a, b) => {
+                        const aOn = a.variants.some((v) => v.model.enabled !== false) ? 0 : 1;
+                        const bOn = b.variants.some((v) => v.model.enabled !== false) ? 0 : 1;
+                        return aOn - bOn || a.shortName.localeCompare(b.shortName, undefined, { sensitivity: 'base' });
+                    });
+                }
+                else if (modelListSort === 'latency') {
+                    const slotLatency = (s) => {
+                        let best = Number.POSITIVE_INFINITY;
+                        for (const v of s.variants) {
+                            const ms = healthMap?.[v.model.name]?.latencyMs;
+                            if (typeof ms === 'number' && ms > 0 && ms < best)
+                                best = ms;
+                        }
+                        return best;
+                    };
+                    slots.sort((a, b) => slotLatency(a) - slotLatency(b));
                 }
                 for (const slot of slots) {
                     if (slot.variants.length > 1) {
@@ -1953,8 +2189,10 @@ window.addEventListener('DOMContentLoaded', () => {
                         titleLine.append(visionEl);
                     }
                     const meta = element('div', 'agy-muted agy-row-meta');
-                    if (model.externalModelName)
-                        meta.append(element('span', 'agy-row-slug', model.externalModelName));
+                    const extSlug = (model.externalModelName || '').trim();
+                    if (extSlug && extSlug.toLowerCase() !== shortName.trim().toLowerCase()) {
+                        meta.append(element('span', 'agy-row-slug', extSlug));
+                    }
                     if (isRecent) {
                         if (meta.childNodes.length)
                             meta.append(document.createTextNode(' · '));
@@ -1966,7 +2204,9 @@ window.addEventListener('DOMContentLoaded', () => {
                         meta.append(document.createTextNode(`${enabledVariantsCount}/${slot.variants.length} on`));
                     }
                     const rowStatus = statusNode();
-                    info.append(titleLine, meta);
+                    info.append(titleLine);
+                    if (meta.childNodes.length)
+                        info.append(meta);
                     if (model.nativePickerAvailable === false) {
                         info.append(element('div', 'agy-muted agy-row-meta', typeof model.nativePickerError === 'string'
                             ? model.nativePickerError
@@ -2093,7 +2333,9 @@ window.addEventListener('DOMContentLoaded', () => {
                     row.replaceChildren(info, actions);
                     modelsList.append(row);
                 }
-                modelsSec.append(modelsList);
+                modelsScroll.append(modelsList);
+                modelsScrollWrap.append(modelsScroll);
+                modelsSec.append(modelsScrollWrap);
                 detail.append(modelsSec);
             }
             // Floating bottom toast viewport (G6n)
