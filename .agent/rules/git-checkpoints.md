@@ -10,6 +10,5 @@ Every coding agent working in this repository MUST maintain clean git checkpoint
 2. **Post-edit checkpoint commit**: After finishing any code change and verifying it (`npm run build` + relevant tests passing), **always create a git commit** with a clear, descriptive message (e.g., `fix(proxy): authenticate MITM /main.js redirect`) before concluding your turn.
 3. **Clean staging**: Stage only intended source, test, config, doc, and build files. Never commit secrets, logs, or temporary scratch files (`scratch/`, `HERMES_UNDO_REVIEW.md`, `*.log`).
 4. **Remote policy**:
-   - `myfork` (`https://github.com/akash-xzh/antigravity-add-model.git`) is the user's writable remote.
-   - `origin` (`https://github.com/vahapogut/antigravity-add-model.git`) is upstream read-only.
-   - Push to `myfork` only when the user asks, and never force-push `main`.
+   - Push only to your writable fork remote when requested, and never force-push `main`.
+   - Treat upstream (`origin`) as read-only unless you own it.
