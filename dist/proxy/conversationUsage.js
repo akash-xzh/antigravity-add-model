@@ -8,6 +8,9 @@ exports.recordConversationUsage = recordConversationUsage;
 exports.recordConversationTiming = recordConversationTiming;
 exports.getConversationUsage = getConversationUsage;
 exports.computeCacheRegimeStats = computeCacheRegimeStats;
+exports.recordCustomProviderError = recordCustomProviderError;
+exports.clearCustomProviderError = clearCustomProviderError;
+exports.getLastCustomProviderError = getLastCustomProviderError;
 exports.clearConversationUsage = clearConversationUsage;
 /**
  * Process-local last provider usage and stream timing per conversation. This is only a fallback
@@ -264,6 +267,34 @@ function computeCacheRegimeStats(params) {
     }
     return out;
 }
+const CUSTOM_ERROR_TTL_MS = 90000;
+const customErrorsByConv = new Map();
+let latestGlobalCustomError;
+function recordCustomProviderError(conversationId, info) {
+    latestGlobalCustomError = info;
+    if (typeof conversationId === 'string' && UUID.test(conversationId)) {
+        customErrorsByConv.set(conversationId, info);
+        while (customErrorsByConv.size > MAX_CONVERSATIONS) {
+            customErrorsByConv.delete(customErrorsByConv.keys().next().value);
+        }
+    }
+}
+function clearCustomProviderError(conversationId) {
+    if (typeof conversationId === 'string' && UUID.test(conversationId)) {
+        customErrorsByConv.delete(conversationId);
+    }
+}
+function getLastCustomProviderError(conversationId, now = Date.now()) {
+    if (typeof conversationId === 'string' && UUID.test(conversationId)) {
+        const convErr = customErrorsByConv.get(conversationId);
+        if (convErr && now - convErr.at <= CUSTOM_ERROR_TTL_MS)
+            return convErr;
+    }
+    if (latestGlobalCustomError && now - latestGlobalCustomError.at <= CUSTOM_ERROR_TTL_MS) {
+        return latestGlobalCustomError;
+    }
+    return undefined;
+}
 /** Clear cached per-conversation usage/timing (e.g. when Undo truncates transcript.jsonl). */
 function clearConversationUsage(conversationId) {
     if (typeof conversationId !== 'string')
@@ -272,6 +303,7 @@ function clearConversationUsage(conversationId) {
     speedSamples.delete(conversationId);
     rollingHistory.delete(conversationId);
     cacheRegimes.delete(conversationId);
+    customErrorsByConv.delete(conversationId);
     (0, promptCacheClock_1.clearPromptCacheClock)(conversationId);
 }
 //# sourceMappingURL=conversationUsage.js.map

@@ -625,6 +625,9 @@ async function getContextInformation(payload, dataDirectory, models) {
         if (cacheRegime.cacheWarmRemainingMs !== undefined)
             result.cacheWarmRemainingMs = cacheRegime.cacheWarmRemainingMs;
     }
+    const lastCustomErr = typeof conversationUsage_1.getLastCustomProviderError === 'function' ? (0, conversationUsage_1.getLastCustomProviderError)(id) : undefined;
+    if (lastCustomErr)
+        result.lastCustomError = lastCustomErr;
     return result;
 }
 //# sourceMappingURL=chatContext.js.map

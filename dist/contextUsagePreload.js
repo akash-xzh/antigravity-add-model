@@ -180,6 +180,7 @@ window.addEventListener('DOMContentLoaded', () => {
         '.agy-compact-toast{position:fixed;right:18px;bottom:18px;z-index:9999999;max-width:300px;padding:10px 13px;border-radius:10px;background:var(--popover,var(--card,#18181b));border:1px solid color-mix(in srgb,#34d399 45%,var(--border,rgba(128,128,128,.25)));box-shadow:0 12px 32px rgba(0,0,0,.45);color:var(--popover-foreground,var(--foreground,#e4e4e7));font:12px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;cursor:pointer;display:flex;flex-direction:column;gap:2px}' +
         '.agy-compact-toast-title{font-weight:600;font-size:12px;color:#34d399;display:flex;align-items:center;gap:6px}' +
         '.agy-compact-toast-sub{font-size:11px;color:var(--muted-foreground,#a1a1aa);font-variant-numeric:tabular-nums}' +
+        '.agy-custom-err-detail{margin:4px 0 2px;padding:5px 9px;border-radius:7px;border:1px solid color-mix(in srgb,#f87171 32%,var(--border,rgba(128,128,128,.25)));background:color-mix(in srgb,#f87171 8%,transparent);color:color-mix(in srgb,#fca5a5 85%,var(--foreground,#e4e4e7));font-size:11.5px;line-height:1.4;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-word;max-width:640px}' +
         '.agy-ctx-popover{position:fixed;z-index:9999999;width:360px;max-width:calc(100vw - 16px);border-radius:16px;font:12.5px/1.4 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;pointer-events:auto;box-sizing:border-box;user-select:none;transform-origin:bottom center}' +
         '@keyframes agy-ctx-card-in{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}' +
         '.agy-ctx-popover[data-animate="true"]{animation:agy-ctx-card-in 240ms cubic-bezier(.16,1,.3,1) both}' +
@@ -1910,6 +1911,43 @@ window.addEventListener('DOMContentLoaded', () => {
                 target.trigger.insertAdjacentElement('afterend', ring);
         }
     }
+    let lastAnnotatedCustomErrAt = 0;
+    const annotateCustomErrorBanners = (err) => {
+        if (!err?.message || Date.now() - err.at > 90000)
+            return;
+        try {
+            const candidates = document.querySelectorAll('button, div, span, p');
+            for (const el of Array.from(candidates)) {
+                if (el.childElementCount > 3)
+                    continue;
+                const text = (el.textContent || '').trim();
+                if (text.length < 30 ||
+                    text.length > 140 ||
+                    !/Agent execution terminated due to error\./i.test(text)) {
+                    continue;
+                }
+                const host = el.closest('button') || el;
+                if (host.dataset.agyCustomErrAnnotated === '1')
+                    continue;
+                if (host.nextElementSibling?.classList.contains('agy-custom-err-detail')) {
+                    host.dataset.agyCustomErrAnnotated = '1';
+                    continue;
+                }
+                if (lastAnnotatedCustomErrAt && err.at < lastAnnotatedCustomErrAt)
+                    continue;
+                host.dataset.agyCustomErrAnnotated = '1';
+                const detail = document.createElement('div');
+                detail.className = 'agy-custom-err-detail';
+                detail.textContent = err.message;
+                detail.title = `${err.provider} · ${err.model} (HTTP ${err.status})`;
+                host.insertAdjacentElement('afterend', detail);
+                lastAnnotatedCustomErrAt = err.at;
+            }
+        }
+        catch {
+            /* DOM annotation is best-effort. */
+        }
+    };
     async function request(state, force = false) {
         if (stopped || states.get(state.composer) !== state)
             return;
@@ -1944,6 +1982,9 @@ window.addEventListener('DOMContentLoaded', () => {
             }
             if (usage.conversationId && usage.conversationId !== requested.conversationId)
                 return;
+            if (usage.lastCustomError && usage.lastCustomError.message) {
+                annotateCustomErrorBanners(usage.lastCustomError);
+            }
             state.target = current;
             if (typeof usage.maxTokens === 'number' && Number.isSafeInteger(usage.maxTokens) && usage.maxTokens > 0) {
                 if (usage.limitSource === 'public-catalog')

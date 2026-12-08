@@ -71,6 +71,16 @@ export declare function computeCacheRegimeStats(params: {
     lastUsageAt?: number;
     now?: number;
 }): CacheRegimeStats;
+export interface CustomProviderErrorInfo {
+    provider: string;
+    model: string;
+    status: number;
+    message: string;
+    at: number;
+}
+export declare function recordCustomProviderError(conversationId: unknown, info: CustomProviderErrorInfo): void;
+export declare function clearCustomProviderError(conversationId: unknown): void;
+export declare function getLastCustomProviderError(conversationId: unknown, now?: number): CustomProviderErrorInfo | undefined;
 /** Clear cached per-conversation usage/timing (e.g. when Undo truncates transcript.jsonl). */
 export declare function clearConversationUsage(conversationId: unknown): void;
 //# sourceMappingURL=conversationUsage.d.ts.map

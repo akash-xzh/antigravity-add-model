@@ -7,8 +7,10 @@ import {
   clearConversationUsage,
   computeCacheRegimeStats,
   getConversationUsage,
+  getLastCustomProviderError,
   recordRollingThroughputSample,
   tokensPerSecond,
+  type CustomProviderErrorInfo,
 } from './proxy/conversationUsage';
 import { findNativeLimit } from './proxy/nativeLimits';
 import {
@@ -87,6 +89,8 @@ export interface ChatContextUsage {
   tokenCost?: TokenCostEstimate;
   /** Cumulative prompt cache hit percentage for the active model/compaction regime. */
   regimeCacheHitPct?: number;
+  /** Most recent custom provider error (never set for official Google models). */
+  lastCustomError?: CustomProviderErrorInfo;
   /** Whether the prompt prefix cache is currently within its warm TTL window. */
   cacheState?: 'warm' | 'cold';
   /** Remaining warm TTL window in milliseconds when cacheState === 'warm'. */
@@ -669,5 +673,7 @@ export async function getContextInformation(
     if (cacheRegime.cacheState !== undefined) result.cacheState = cacheRegime.cacheState;
     if (cacheRegime.cacheWarmRemainingMs !== undefined) result.cacheWarmRemainingMs = cacheRegime.cacheWarmRemainingMs;
   }
+  const lastCustomErr = typeof getLastCustomProviderError === 'function' ? getLastCustomProviderError(id) : undefined;
+  if (lastCustomErr) result.lastCustomError = lastCustomErr;
   return result;
 }

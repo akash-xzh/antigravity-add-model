@@ -185,6 +185,74 @@ function validateToolArguments(value) {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
         throw new UpstreamError('Upstream returned invalid tool arguments.', 502, false, 0, false);
 }
+function httpStatusToRpcStatus(status) {
+    switch (status) {
+        case 400:
+        case 422:
+            return 'INVALID_ARGUMENT';
+        case 401:
+            return 'UNAUTHENTICATED';
+        case 403:
+            return 'PERMISSION_DENIED';
+        case 404:
+            return 'NOT_FOUND';
+        case 408:
+        case 504:
+            return 'DEADLINE_EXCEEDED';
+        case 413:
+            return 'INVALID_ARGUMENT';
+        case 429:
+            return 'RESOURCE_EXHAUSTED';
+        case 502:
+        case 503:
+            return 'UNAVAILABLE';
+        default:
+            return status >= 500 ? 'INTERNAL' : 'UNKNOWN';
+    }
+}
+function extractSafeUpstreamError(errorBody, apiKey, allowPlainText = false) {
+    if (!errorBody || !errorBody.trim())
+        return '';
+    let candidate = '';
+    try {
+        const parsed = JSON.parse(errorBody);
+        const err = parsed?.error;
+        if (typeof err === 'string' && err.trim())
+            candidate = err.trim();
+        else if (err && typeof err === 'object') {
+            if (typeof err.message === 'string' && err.message.trim())
+                candidate = err.message.trim();
+            else if (typeof err.detail === 'string' && err.detail.trim())
+                candidate = err.detail.trim();
+            else if (typeof err.code === 'string' && err.code.trim())
+                candidate = err.code.trim();
+        }
+        if (!candidate && typeof parsed?.message === 'string' && parsed.message.trim())
+            candidate = parsed.message.trim();
+        else if (!candidate && typeof parsed?.detail === 'string' && parsed.detail.trim())
+            candidate = parsed.detail.trim();
+        else if (!candidate && typeof parsed?.msg === 'string' && parsed.msg.trim())
+            candidate = parsed.msg.trim();
+    }
+    catch {
+        if (allowPlainText) {
+            const trimmed = errorBody.trim();
+            if (!/^<(?:!doctype|html|head|body)\b/i.test(trimmed))
+                candidate = trimmed;
+        }
+    }
+    if (!candidate)
+        return '';
+    let cleaned = candidate
+        .replace(/\bBearer\s+[A-Za-z0-9._\-+/=]{8,}/gi, 'Bearer [redacted]')
+        .replace(/\b(?:sk|nvapi|gsk|xai|AIza)[A-Za-z0-9._\-]{8,}/g, '[redacted]')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (apiKey && apiKey !== 'none' && apiKey.length >= 4) {
+        cleaned = cleaned.split(apiKey).join('[redacted]');
+    }
+    return cleaned.length > 260 ? `${cleaned.slice(0, 257)}…` : cleaned;
+}
 /** Read only a bounded error body for classification; never expose or persist its contents. */
 async function boundedErrorBody(upstream) {
     const chunks = [];
@@ -615,14 +683,7 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
                         headerLatencyMs = Date.now() - upstreamStartedAt;
                         const status = upstream.statusCode || 502;
                         if (status < 200 || status >= 300) {
-                            const errorBody = kind === 'generation-test' ||
-                                status === 400 ||
-                                status === 413 ||
-                                status === 422 ||
-                                (cloudCode && [403, 429].includes(status)) ||
-                                (opencode && [401, 403].includes(status))
-                                ? await boundedErrorBody(upstream)
-                                : '';
+                            const errorBody = await boundedErrorBody(upstream);
                             if ((status === 400 || status === 422) &&
                                 !hasCacheOptOut(usageOptOutKey(model, format)) &&
                                 /cache_control|prompt_cache_key/i.test(errorBody)) {
@@ -650,46 +711,15 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
                             const overflowHint = contextOverflow
                                 ? ' Context length exceeded the model limit; compact the conversation or switch to a larger-context model.'
                                 : '';
-                            const probeDetail = (() => {
-                                if (kind !== 'generation-test' || !errorBody.trim())
-                                    return '';
-                                let candidate = '';
-                                try {
-                                    const parsed = JSON.parse(errorBody);
-                                    const err = parsed?.error;
-                                    if (typeof err === 'string' && err.trim())
-                                        candidate = err.trim();
-                                    else if (err && typeof err === 'object') {
-                                        if (typeof err.message === 'string' && err.message.trim())
-                                            candidate = err.message.trim();
-                                        else if (typeof err.detail === 'string' && err.detail.trim())
-                                            candidate = err.detail.trim();
-                                        else if (typeof err.code === 'string' && err.code.trim())
-                                            candidate = err.code.trim();
-                                    }
-                                    if (!candidate && typeof parsed?.message === 'string' && parsed.message.trim())
-                                        candidate = parsed.message.trim();
-                                    else if (!candidate && typeof parsed?.detail === 'string' && parsed.detail.trim())
-                                        candidate = parsed.detail.trim();
-                                    else if (!candidate && typeof parsed?.msg === 'string' && parsed.msg.trim())
-                                        candidate = parsed.msg.trim();
-                                }
-                                catch {
-                                    if (!/^<(?:!doctype|html|head|body)\b/i.test(errorBody.trim()))
-                                        candidate = errorBody.trim();
-                                }
-                                if (!candidate)
-                                    return '';
-                                let cleaned = candidate
-                                    .replace(/\bBearer\s+[A-Za-z0-9._\-+/=]{8,}/gi, 'Bearer [redacted]')
-                                    .replace(/\b(?:sk|nvapi|gsk|xai|AIza)[A-Za-z0-9._\-]{8,}/g, '[redacted]')
-                                    .replace(/\s+/g, ' ')
-                                    .trim();
-                                if (model.apiKey && model.apiKey !== 'none' && model.apiKey.length >= 4) {
-                                    cleaned = cleaned.split(model.apiKey).join('[redacted]');
-                                }
-                                return cleaned.length > 260 ? `${cleaned.slice(0, 257)}…` : cleaned;
-                            })();
+                            const safeDetail = hint
+                                ? ''
+                                : extractSafeUpstreamError(errorBody, model.apiKey, kind === 'generation-test');
+                            const providerLabel = (model.providerName || '').trim() || model.provider;
+                            const customDetail = !cloudCode && safeDetail
+                                ? kind === 'generation-test'
+                                    ? safeDetail
+                                    : `[${providerLabel} · HTTP ${status}] ${safeDetail}`
+                                : '';
                             upstream.destroy();
                             throw new UpstreamError(`${cloudCode
                                 ? decision && status === 403
@@ -697,7 +727,7 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
                                     : (0, googleAccessErrors_1.describeGoogleAccessError)(status).message
                                 : opencode && [401, 403].includes(status)
                                     ? (0, providers_1.describeOpencodeAccessError)(status, errorBody)
-                                    : probeDetail || `Upstream returned HTTP ${status}.`}${hint}${overflowHint}`, status, !!decision || status === 408 || status === 429 || status >= 500, retryAfter, contextOverflow || (status !== 400 && status !== 422), decision);
+                                    : customDetail || `Upstream returned HTTP ${status}.`}${hint}${overflowHint}`, status, !!decision || status === 408 || status === 429 || status >= 500, retryAfter, contextOverflow || (status !== 400 && status !== 422), decision);
                         }
                         if (isStream && String(upstream.headers['content-type']).includes('text/event-stream')) {
                             const decoder = new string_decoder_1.StringDecoder('utf8');
@@ -830,8 +860,13 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
                             catch {
                                 throw new UpstreamError('Upstream returned invalid JSON.');
                             }
-                            if (parsed.error)
-                                throw new UpstreamError('Upstream returned an error response.');
+                            if (parsed.error) {
+                                const inlineErr = extractSafeUpstreamError(JSON.stringify(parsed), model.apiKey);
+                                const providerLabel = (model.providerName || '').trim() || model.provider;
+                                throw new UpstreamError(!cloudCode && inlineErr
+                                    ? `[${providerLabel}] ${inlineErr}`
+                                    : 'Upstream returned an error response.');
+                            }
                             if (cloudCode && parsed.response)
                                 parsed = parsed.response;
                             diagnostic.observe(parsed, format);
@@ -891,6 +926,9 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
                         // A successful stream proves this endpoint accepts usage fields again.
                         usageOptOut.delete(usageOptOutKey(model, format));
                         (0, modelHealth_1.recordModelSuccess)(model.name, headerLatencyMs);
+                        if (typeof conversationUsage_1.clearCustomProviderError === 'function') {
+                            (0, conversationUsage_1.clearCustomProviderError)(prepared.context.conversationId);
+                        }
                         completed = true;
                         accountLease?.release({ status, latencyMs: headerLatencyMs });
                         counts.succeeded += 1;
@@ -962,11 +1000,26 @@ async function runCustomModelRequest(res, primary, originalBody, isStream, allMo
             }
         }
         if (!signal.aborted && !res.writableEnded && !res.destroyed) {
+            const rpcStatus = httpStatusToRpcStatus(failure.status);
+            if (effectiveModel.provider !== 'google-cloudcode' && typeof conversationUsage_1.recordCustomProviderError === 'function') {
+                (0, conversationUsage_1.recordCustomProviderError)(prepared.context.conversationId, {
+                    provider: (effectiveModel.providerName || '').trim() || effectiveModel.provider,
+                    model: effectiveModel.displayName || effectiveModel.externalModelName || effectiveModel.name,
+                    status: failure.status,
+                    message: failure.message,
+                    at: Date.now(),
+                });
+            }
             if (res.headersSent)
-                res.write(`event: error\ndata: ${JSON.stringify({ error: { message: failure.message, code: failure.status } })}\n\n`);
+                res.write(`event: error\ndata: ${JSON.stringify({ error: { message: failure.message, code: failure.status, status: rpcStatus } })}\n\n`);
             else {
                 res.writeHead(failure.status, { 'Content-Type': 'application/json' });
-                res.write(JSON.stringify({ error: { message: failure.message } }));
+                const hasStructuredCustomDetail = effectiveModel.provider !== 'google-cloudcode' && failure.message.startsWith('[');
+                res.write(JSON.stringify({
+                    error: hasStructuredCustomDetail
+                        ? { code: failure.status, status: rpcStatus, message: failure.message }
+                        : { message: failure.message },
+                }));
             }
             res.end();
         }

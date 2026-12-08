@@ -318,6 +318,45 @@ export function computeCacheRegimeStats(params: {
   return out;
 }
 
+export interface CustomProviderErrorInfo {
+  provider: string;
+  model: string;
+  status: number;
+  message: string;
+  at: number;
+}
+
+const CUSTOM_ERROR_TTL_MS = 90_000;
+const customErrorsByConv = new Map<string, CustomProviderErrorInfo>();
+let latestGlobalCustomError: CustomProviderErrorInfo | undefined;
+
+export function recordCustomProviderError(conversationId: unknown, info: CustomProviderErrorInfo): void {
+  latestGlobalCustomError = info;
+  if (typeof conversationId === 'string' && UUID.test(conversationId)) {
+    customErrorsByConv.set(conversationId, info);
+    while (customErrorsByConv.size > MAX_CONVERSATIONS) {
+      customErrorsByConv.delete(customErrorsByConv.keys().next().value!);
+    }
+  }
+}
+
+export function clearCustomProviderError(conversationId: unknown): void {
+  if (typeof conversationId === 'string' && UUID.test(conversationId)) {
+    customErrorsByConv.delete(conversationId);
+  }
+}
+
+export function getLastCustomProviderError(conversationId: unknown, now = Date.now()): CustomProviderErrorInfo | undefined {
+  if (typeof conversationId === 'string' && UUID.test(conversationId)) {
+    const convErr = customErrorsByConv.get(conversationId);
+    if (convErr && now - convErr.at <= CUSTOM_ERROR_TTL_MS) return convErr;
+  }
+  if (latestGlobalCustomError && now - latestGlobalCustomError.at <= CUSTOM_ERROR_TTL_MS) {
+    return latestGlobalCustomError;
+  }
+  return undefined;
+}
+
 /** Clear cached per-conversation usage/timing (e.g. when Undo truncates transcript.jsonl). */
 export function clearConversationUsage(conversationId: unknown): void {
   if (typeof conversationId !== 'string') return;
@@ -325,5 +364,6 @@ export function clearConversationUsage(conversationId: unknown): void {
   speedSamples.delete(conversationId);
   rollingHistory.delete(conversationId);
   cacheRegimes.delete(conversationId);
+  customErrorsByConv.delete(conversationId);
   clearPromptCacheClock(conversationId);
 }

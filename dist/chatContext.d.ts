@@ -1,3 +1,4 @@
+import { type CustomProviderErrorInfo } from './proxy/conversationUsage';
 import { type TokenCostEstimate } from './proxy/tokenCost';
 export interface ContextModel {
     name?: string;
@@ -60,6 +61,8 @@ export interface ChatContextUsage {
     tokenCost?: TokenCostEstimate;
     /** Cumulative prompt cache hit percentage for the active model/compaction regime. */
     regimeCacheHitPct?: number;
+    /** Most recent custom provider error (never set for official Google models). */
+    lastCustomError?: CustomProviderErrorInfo;
     /** Whether the prompt prefix cache is currently within its warm TTL window. */
     cacheState?: 'warm' | 'cold';
     /** Remaining warm TTL window in milliseconds when cacheState === 'warm'. */
