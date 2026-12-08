@@ -539,6 +539,12 @@ function createModelActions(manager) {
                 contextCardHistoryBars: typeof input.contextCardHistoryBars === 'number' && Number.isFinite(input.contextCardHistoryBars)
                     ? input.contextCardHistoryBars
                     : current.contextCardHistoryBars ?? 14,
+                contextCardCollapsed: typeof input.contextCardCollapsed === 'boolean'
+                    ? input.contextCardCollapsed
+                    : current.contextCardCollapsed === true,
+                contextCardHidden: typeof input.contextCardHidden === 'boolean'
+                    ? input.contextCardHidden
+                    : current.contextCardHidden === true,
                 modelSelectorColumns: input.modelSelectorColumns !== undefined
                     ? (0, modelHealth_1.normalizeSelectorColumns)(input.modelSelectorColumns)
                     : current.modelSelectorColumns ?? 1,

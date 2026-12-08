@@ -206,6 +206,8 @@ export interface ModelDisplaySettings {
   contextCardShowSession?: boolean;
   contextCardShowCost?: boolean;
   contextCardHistoryBars?: number;
+  contextCardCollapsed?: boolean;
+  contextCardHidden?: boolean;
   modelSelectorColumns?: ModelSelectorColumns;
   modelSelectorGridStyle?: ModelSelectorGridStyle;
   modelSelectorCellFill?: ModelSelectorCellFill;
@@ -264,6 +266,8 @@ export function loadDisplaySettings(dataDir?: string): ModelDisplaySettings {
         contextCardShowSession: true,
         contextCardShowCost: true,
         contextCardHistoryBars: 14,
+        contextCardCollapsed: false,
+        contextCardHidden: false,
         modelSelectorColumns: 1,
         modelSelectorGridStyle: 'clean',
         modelSelectorCellFill: 'tinted',
@@ -300,6 +304,8 @@ export function loadDisplaySettings(dataDir?: string): ModelDisplaySettings {
       contextCardShowSession: typeof parsed.contextCardShowSession === 'boolean' ? parsed.contextCardShowSession : true,
       contextCardShowCost: typeof parsed.contextCardShowCost === 'boolean' ? parsed.contextCardShowCost : true,
       contextCardHistoryBars: clampHistoryBars(parsed.contextCardHistoryBars),
+      contextCardCollapsed: parsed.contextCardCollapsed === true,
+      contextCardHidden: parsed.contextCardHidden === true,
       modelSelectorColumns: normalizeSelectorColumns(parsed.modelSelectorColumns),
       modelSelectorGridStyle: normalizeSelectorGridStyle(parsed.modelSelectorGridStyle),
       modelSelectorCellFill: normalizeSelectorCellFill(parsed.modelSelectorCellFill),
@@ -323,6 +329,8 @@ export function loadDisplaySettings(dataDir?: string): ModelDisplaySettings {
       contextCardShowSession: true,
       contextCardShowCost: true,
       contextCardHistoryBars: 14,
+      contextCardCollapsed: false,
+      contextCardHidden: false,
       modelSelectorColumns: 1,
       modelSelectorGridStyle: 'clean',
       modelSelectorCellFill: 'tinted',
@@ -351,6 +359,8 @@ export function saveDisplaySettings(settings: ModelDisplaySettings, dataDir?: st
       contextCardShowSession: settings.contextCardShowSession !== false,
       contextCardShowCost: settings.contextCardShowCost !== false,
       contextCardHistoryBars: clampHistoryBars(settings.contextCardHistoryBars),
+      contextCardCollapsed: settings.contextCardCollapsed === true,
+      contextCardHidden: settings.contextCardHidden === true,
       modelSelectorColumns: normalizeSelectorColumns(settings.modelSelectorColumns),
       modelSelectorGridStyle: normalizeSelectorGridStyle(settings.modelSelectorGridStyle),
       modelSelectorCellFill: normalizeSelectorCellFill(settings.modelSelectorCellFill),

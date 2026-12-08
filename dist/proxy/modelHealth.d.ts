@@ -57,6 +57,8 @@ export interface ModelDisplaySettings {
     contextCardShowSession?: boolean;
     contextCardShowCost?: boolean;
     contextCardHistoryBars?: number;
+    contextCardCollapsed?: boolean;
+    contextCardHidden?: boolean;
     modelSelectorColumns?: ModelSelectorColumns;
     modelSelectorGridStyle?: ModelSelectorGridStyle;
     modelSelectorCellFill?: ModelSelectorCellFill;
