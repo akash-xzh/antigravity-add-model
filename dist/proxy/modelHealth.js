@@ -20,6 +20,11 @@ exports.isRecentModel = isRecentModel;
 exports.getRecentModels = getRecentModels;
 exports.sortCustomModels = sortCustomModels;
 exports.isContextCardStyle = isContextCardStyle;
+exports.normalizeSelectorColumns = normalizeSelectorColumns;
+exports.normalizeSelectorGridStyle = normalizeSelectorGridStyle;
+exports.normalizeSelectorCellFill = normalizeSelectorCellFill;
+exports.normalizeSelectorDensity = normalizeSelectorDensity;
+exports.normalizeSelectorLongNames = normalizeSelectorLongNames;
 exports.setDataDirectory = setDataDirectory;
 exports.getDisplaySettingsPath = getDisplaySettingsPath;
 exports.loadDisplaySettings = loadDisplaySettings;
@@ -183,6 +188,22 @@ exports.CONTEXT_CARD_STYLES = ['obsidian', 'hud', 'prism', 'bento', 'precision']
 function isContextCardStyle(value) {
     return typeof value === 'string' && exports.CONTEXT_CARD_STYLES.includes(value);
 }
+function normalizeSelectorColumns(value) {
+    const n = typeof value === 'number' ? value : Number(value);
+    return n === 2 || n === 3 ? n : 1;
+}
+function normalizeSelectorGridStyle(value) {
+    return value === 'pill' || value === 'divider' ? value : 'clean';
+}
+function normalizeSelectorCellFill(value) {
+    return value === 'panel' ? 'panel' : 'tinted';
+}
+function normalizeSelectorDensity(value) {
+    return value === 'compact' ? 'compact' : 'normal';
+}
+function normalizeSelectorLongNames(value) {
+    return value === 'span' || value === 'truncate' ? value : 'autofit';
+}
 const clampCardDuration = (value) => {
     const n = typeof value === 'number' ? value : Number(value);
     return Number.isFinite(n) ? Math.min(2500, Math.max(250, Math.round(n))) : 1150;
@@ -230,6 +251,11 @@ function loadDisplaySettings(dataDir) {
                 contextCardShowSession: true,
                 contextCardShowCost: true,
                 contextCardHistoryBars: 14,
+                modelSelectorColumns: 1,
+                modelSelectorGridStyle: 'clean',
+                modelSelectorCellFill: 'tinted',
+                modelSelectorDensity: 'normal',
+                modelSelectorLongNames: 'autofit',
             };
             cachedDisplaySettingsFilePath = filePath;
             cachedDisplaySettingsMtime = -1;
@@ -257,6 +283,11 @@ function loadDisplaySettings(dataDir) {
             contextCardShowSession: typeof parsed.contextCardShowSession === 'boolean' ? parsed.contextCardShowSession : true,
             contextCardShowCost: typeof parsed.contextCardShowCost === 'boolean' ? parsed.contextCardShowCost : true,
             contextCardHistoryBars: clampHistoryBars(parsed.contextCardHistoryBars),
+            modelSelectorColumns: normalizeSelectorColumns(parsed.modelSelectorColumns),
+            modelSelectorGridStyle: normalizeSelectorGridStyle(parsed.modelSelectorGridStyle),
+            modelSelectorCellFill: normalizeSelectorCellFill(parsed.modelSelectorCellFill),
+            modelSelectorDensity: normalizeSelectorDensity(parsed.modelSelectorDensity),
+            modelSelectorLongNames: normalizeSelectorLongNames(parsed.modelSelectorLongNames),
         };
         cachedDisplaySettingsFilePath = filePath;
         cachedDisplaySettingsMtime = stat.mtimeMs;
@@ -276,6 +307,11 @@ function loadDisplaySettings(dataDir) {
             contextCardShowSession: true,
             contextCardShowCost: true,
             contextCardHistoryBars: 14,
+            modelSelectorColumns: 1,
+            modelSelectorGridStyle: 'clean',
+            modelSelectorCellFill: 'tinted',
+            modelSelectorDensity: 'normal',
+            modelSelectorLongNames: 'autofit',
         };
         cachedDisplaySettingsFilePath = filePath;
         cachedDisplaySettingsMtime = -1;
@@ -298,6 +334,11 @@ function saveDisplaySettings(settings, dataDir) {
             contextCardShowSession: settings.contextCardShowSession !== false,
             contextCardShowCost: settings.contextCardShowCost !== false,
             contextCardHistoryBars: clampHistoryBars(settings.contextCardHistoryBars),
+            modelSelectorColumns: normalizeSelectorColumns(settings.modelSelectorColumns),
+            modelSelectorGridStyle: normalizeSelectorGridStyle(settings.modelSelectorGridStyle),
+            modelSelectorCellFill: normalizeSelectorCellFill(settings.modelSelectorCellFill),
+            modelSelectorDensity: normalizeSelectorDensity(settings.modelSelectorDensity),
+            modelSelectorLongNames: normalizeSelectorLongNames(settings.modelSelectorLongNames),
         };
         writeJsonFileAtomicSync(filePath, payload);
         cachedDisplaySettings = payload;

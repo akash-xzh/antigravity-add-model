@@ -26,7 +26,59 @@ window.addEventListener('DOMContentLoaded', () => {
         showSession: true,
         showCost: true,
         historyBars: 14,
+        selectorColumns: 1,
+        selectorGridStyle: 'clean',
+        selectorCellFill: 'tinted',
+        selectorDensity: 'normal',
+        selectorLongNames: 'autofit',
     };
+    const applySelectorLayoutDataset = () => {
+        const root = document.documentElement;
+        if (!root)
+            return;
+        root.dataset.agySelectorCols = String(cardSettings.selectorColumns);
+        root.dataset.agySelectorStyle = cardSettings.selectorGridStyle;
+        root.dataset.agySelectorCellFill = cardSettings.selectorCellFill;
+        root.dataset.agySelectorDensity = cardSettings.selectorDensity;
+        root.dataset.agySelectorLongNames = cardSettings.selectorLongNames;
+    };
+    applySelectorLayoutDataset();
+    // Persist selector layout changes initiated from the Model Selector header settings panel.
+    if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+        let lastDirty = document.documentElement.dataset.agySelectorDirty || '';
+        const selMo = new MutationObserver(() => {
+            const ds = document.documentElement?.dataset;
+            if (!ds)
+                return;
+            const dirty = ds.agySelectorDirty || '';
+            if (!dirty || dirty === lastDirty)
+                return;
+            lastDirty = dirty;
+            const c = Number(ds.agySelectorCols);
+            const cols = c === 2 || c === 3 ? c : 1;
+            const style = ds.agySelectorStyle === 'pill' || ds.agySelectorStyle === 'divider' ? ds.agySelectorStyle : 'clean';
+            const cellFill = ds.agySelectorCellFill === 'panel' ? 'panel' : 'tinted';
+            const density = ds.agySelectorDensity === 'compact' ? 'compact' : 'normal';
+            const longNames = ds.agySelectorLongNames === 'span' || ds.agySelectorLongNames === 'truncate'
+                ? ds.agySelectorLongNames
+                : 'autofit';
+            cardSettings.selectorColumns = cols;
+            cardSettings.selectorGridStyle = style;
+            cardSettings.selectorCellFill = cellFill;
+            cardSettings.selectorDensity = density;
+            cardSettings.selectorLongNames = longNames;
+            void electron_1.ipcRenderer
+                .invoke('storage:save-display-settings', {
+                modelSelectorColumns: cols,
+                modelSelectorGridStyle: style,
+                modelSelectorCellFill: cellFill,
+                modelSelectorDensity: density,
+                modelSelectorLongNames: longNames,
+            })
+                .catch(() => { });
+        });
+        selMo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-agy-selector-dirty'] });
+    }
     let settingsLoaded = false;
     let settingsOpen = false;
     let cardCollapsed = false;
@@ -62,6 +114,22 @@ window.addEventListener('DOMContentLoaded', () => {
             if (typeof res.contextCardHistoryBars === 'number' && Number.isFinite(res.contextCardHistoryBars)) {
                 cardSettings.historyBars = Math.min(24, Math.max(8, Math.round(res.contextCardHistoryBars)));
             }
+            if (res.modelSelectorColumns === 1 || res.modelSelectorColumns === 2 || res.modelSelectorColumns === 3) {
+                cardSettings.selectorColumns = res.modelSelectorColumns;
+            }
+            if (res.modelSelectorGridStyle === 'clean' || res.modelSelectorGridStyle === 'pill' || res.modelSelectorGridStyle === 'divider') {
+                cardSettings.selectorGridStyle = res.modelSelectorGridStyle;
+            }
+            if (res.modelSelectorCellFill === 'tinted' || res.modelSelectorCellFill === 'panel') {
+                cardSettings.selectorCellFill = res.modelSelectorCellFill;
+            }
+            if (res.modelSelectorDensity === 'normal' || res.modelSelectorDensity === 'compact') {
+                cardSettings.selectorDensity = res.modelSelectorDensity;
+            }
+            if (res.modelSelectorLongNames === 'autofit' || res.modelSelectorLongNames === 'span' || res.modelSelectorLongNames === 'truncate') {
+                cardSettings.selectorLongNames = res.modelSelectorLongNames;
+            }
+            applySelectorLayoutDataset();
             settingsLoaded = true;
         })
             .catch(() => { });
@@ -87,6 +155,17 @@ window.addEventListener('DOMContentLoaded', () => {
             payload.contextCardShowCost = patch.showCost;
         if (patch.historyBars !== undefined)
             payload.contextCardHistoryBars = patch.historyBars;
+        if (patch.selectorColumns !== undefined)
+            payload.modelSelectorColumns = patch.selectorColumns;
+        if (patch.selectorGridStyle !== undefined)
+            payload.modelSelectorGridStyle = patch.selectorGridStyle;
+        if (patch.selectorCellFill !== undefined)
+            payload.modelSelectorCellFill = patch.selectorCellFill;
+        if (patch.selectorDensity !== undefined)
+            payload.modelSelectorDensity = patch.selectorDensity;
+        if (patch.selectorLongNames !== undefined)
+            payload.modelSelectorLongNames = patch.selectorLongNames;
+        applySelectorLayoutDataset();
         void electron_1.ipcRenderer.invoke('storage:save-display-settings', payload).catch(() => { });
     };
     syncDisplaySettings();

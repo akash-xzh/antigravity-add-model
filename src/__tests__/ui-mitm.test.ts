@@ -274,4 +274,124 @@ describe('UI MITM Model Selector Patcher', () => {
     expect(out.code).toContain('collisionBoundary:"viewport",className:"min-w-40"');
     expect(out.code).toContain('(b=bV(a))?{name:b.base,effort:b.effort}:{name:a.label}');
   });
+
+  it('supports 2-col and 3-col compact provider grid with autofit/span long-name modes and flush submenu offsets', () => {
+    const sample = `
+      var XCd=({model:a})=>{if(v.kind==="effortGroup"){return F.createElement(FO,{title:v.effortGroup.base},F.createElement(GO,{selected:v.baseActive,disabled:S,"data-testid":"model-selector-effort-group-row"},null),F.createElement(xO,{side:"right",align:"start",className:"min-w-40"},null))}return F.createElement(yO,{"data-testid":"model-selector-item","data-model-label":U,selected:R,disabled:S,onClick:()=>{b(a)}},null)};
+      var YCd=({group:a})=>F.createElement("div",{className:"flex flex-col gap-px"},a.options.map(b=>F.createElement(XCd,{key:b.label,model:b})));
+      var bDd=({upgrade:a}={})=>{var {groups:b,refreshModels:c,customModels:d,onAddCustomModel:f,onEditCustomModel:g,showCustomModelHeader:h,bestOfNConfig:k,isModelListLoading:l}=rV(),{scrollRef:m,overflow:n,onScroll:p}=HJ(),q=k?.isBestOfNEnabled??!1,r=a!==void 0&&!q,{available:t,locked:v}=F.useMemo(()=>r?ZCd(b):{available:b,locked:[]},[r,b]);if(l)return F.createElement(UCd,{refreshModels:c});var w=b.some(x=>x.options.length>0);a=F.createElement(F.Fragment,null,F.createElement("div",{"data-testid":"model-selector-header",className:"text-sm px-2 pb-1 text-muted-foreground font-medium"},q?"Best of N Models":"Model"),w?t.map(x=>x.options.length>0&&F.createElement(YCd,{key:x.groupName,group:x})):F.createElement("div",{"data-testid":"model-selector-empty",className:"flex flex-col items-center gap-3 px-2 py-4"},F.createElement("span",{className:"text-sm opacity-50"},"No models available"),F.createElement(TCd,{refreshModels:c})),a&&v.length>0&&F.createElement(F.Fragment,null,t.some(x=>x.options.length>0)&&F.createElement(CO,{className:"shrink-0 !mx-0"}),F.createElement(aDd,{planLocked:v,upgrade:a})),h&&F.createElement(SCd,{customModels:d,onAddCustomModel:f,onEditCustomModel:g}));return F.createElement("div",{className:"relative flex flex-col flex-grow min-h-0"},F.createElement("div",{ref:m,onScroll:p,className:"flex flex-col flex-grow min-h-0 pt-0 overflow-y-auto overscroll-y-none pb-1 gap-px scrollbar-none"},a),n.top&&F.createElement("div",{"aria-hidden":"true",className:"bg-gradient-to-b pointer-events-none absolute top-0 left-0 right-0 h-6 from-card to-transparent"}),n.bottom&&F.createElement("div",{"aria-hidden":"true",className:"bg-gradient-to-t pointer-events-none absolute bottom-0 left-0 right-0 h-6 from-card to-transparent"}))};
+    `;
+    const out = patchMainJsModelSelector(sample, 50999, {
+      'llama 3': { providerName: 'nvidia' },
+      'claude 4': { providerName: 'Claude' },
+      'long model': { providerName: 'Very Long Custom Provider Name' },
+    });
+    expect(out.patched).toBe(true);
+    expect(out.code).toContain('agySelectorCols');
+    expect(out.code).toContain('agySelectorCellFill');
+    expect(out.code).toContain('agySelectorDirty');
+    expect(out.code).toContain('data-agy-selector-settings');
+    expect(out.code).toContain('Card Surface');
+    expect(out.code).toContain('Seamless');
+    expect(out.code).toContain('data-agy-provider-grid');
+    expect(out.code).toContain('sideOffset:sideOff');
+    expect(out.code).toContain('gridColumn="1 / -1"');
+    expect(() => new Function(out.code)).not.toThrow();
+  });
+
+  it('does not repeatedly trigger refreshModels when custom-providers.json includes raw model.name alias keys', async () => {
+    const sample = `
+      var h0c=({model:a})=>{return D.createElement(GW,{title:y.base},D.createElement(HW,{selected:A,disabled:v,onDesktopClick:()=>{}},D.createElement("span",{"data-testid":"model-selector-effort-group","data-model-base":y.base},y.base)),D.createElement(yW,{side:"right",align:"start",className:"min-w-40"},null));return D.createElement(zW,{"data-testid":"model-selector-item","data-model-label":a.label,selected:t,disabled:v,onClick:()=>{}},null);};
+      var i0c=({group:a})=>D.createElement("div",{className:"flex flex-col gap-px"},a.options.map(b=>D.createElement(h0c,{key:b.label,model:b})));
+      var j0c=()=>{var {groups:a,refreshModels:b,customModels:c,onAddCustomModel:d,onEditCustomModel:f,showCustomModelHeader:g,bestOfNConfig:h,isModelListLoading:k}=p6(),{scrollRef:l,overflow:m,onScroll:n}=tA(),p=h?.isBestOfNEnabled??!1;if(k)return D.createElement(g0c,{refreshModels:b});var q=a.some(t=>t.options.length>0);p=D.createElement(D.Fragment,null,D.createElement("div",{"data-testid":"model-selector-header",className:"text-sm px-2 pb-1 text-muted-foreground font-medium"},p?"Best of N Models":"Model"),q?a.map(t=>t.options.length>0&&D.createElement(i0c,{key:t.groupName,group:t})):D.createElement("div",{"data-testid":"model-selector-empty",className:"flex flex-col items-center gap-3 px-2 py-4"},D.createElement("span",{className:"text-sm opacity-50"},"No models available"),D.createElement(f0c,{refreshModels:b})),g&&D.createElement(e0c,{customModels:c,onAddCustomModel:d,onEditCustomModel:f}));return D.createElement("div",{className:"relative flex flex-col flex-grow min-h-0"},D.createElement("div",{ref:l,onScroll:n,className:"flex flex-col flex-grow min-h-0 pt-0 overflow-y-auto overscroll-y-none pb-1 gap-px scrollbar-none"},p),m.top&&D.createElement("div",{"aria-hidden":"true",className:"bg-gradient-to-b pointer-events-none absolute top-0 left-0 right-0 h-6 from-card to-transparent"}),m.bottom&&D.createElement("div",{"aria-hidden":"true",className:"bg-gradient-to-t pointer-events-none absolute bottom-0 left-0 right-0 h-6 from-card to-transparent"}))};
+      var k0c=({extra:a}={})=>{return D.createElement(D.Fragment,null,(d||a)&&D.createElement(DW,null));};
+    `;
+    const map = {
+      'nemotron 3 ultra (nvidia nim)': { providerName: 'NVIDIA NIM' },
+      'nvidia/nemotron-3-ultra': { providerName: 'NVIDIA NIM' },
+    };
+    const out = patchMainJsModelSelector(sample, 50999, map);
+    expect(out.patched).toBe(true);
+
+    let refreshCount = 0;
+    const effectFns: Array<() => void> = [];
+    const intervals: Array<() => void> = [];
+    const D = {
+      Fragment: Symbol('Fragment'),
+      createElement: () => ({}),
+      useState: (init: unknown) => [typeof init === 'function' ? (init as () => unknown)() : init, () => {}],
+      useEffect: (fn: () => void) => {
+        effectFns.push(fn);
+      },
+      useRef: (init: unknown) => ({ current: init }),
+    };
+    const p6 = () => ({
+      groups: [{ groupName: 'Custom', options: [{ label: 'Nemotron 3 Ultra (NVIDIA NIM)' }] }],
+      refreshModels: () => {
+        refreshCount++;
+      },
+      customModels: [],
+      onAddCustomModel: () => {},
+      onEditCustomModel: () => {},
+      showCustomModelHeader: false,
+      bestOfNConfig: null,
+      isModelListLoading: false,
+      selectedModel: null,
+      setSelectedModel: () => {},
+    });
+    const tA = () => ({ scrollRef: { current: null }, overflow: { top: false, bottom: false }, onScroll: () => {} });
+    const fakeDoc = { documentElement: { dataset: {} as Record<string, string> } };
+    const fakeWin: Record<string, unknown> = {};
+    const fakeFetch = async () => ({ ok: true, json: async () => map });
+    const fakeSetInterval = (fn: () => void) => {
+      intervals.push(fn);
+      return 1;
+    };
+
+    const runner = new Function(
+      'D',
+      'p6',
+      'tA',
+      'GW',
+      'HW',
+      'yW',
+      'zW',
+      'DW',
+      'g0c',
+      'f0c',
+      'e0c',
+      'document',
+      'window',
+      'fetch',
+      'setInterval',
+      'clearInterval',
+      `${out.code}; return j0c;`,
+    );
+    const j0c = runner(
+      D,
+      p6,
+      tA,
+      'GW',
+      'HW',
+      'yW',
+      'zW',
+      'DW',
+      'g0c',
+      'f0c',
+      'e0c',
+      fakeDoc,
+      fakeWin,
+      fakeFetch,
+      fakeSetInterval,
+      () => {},
+    ) as () => unknown;
+    j0c();
+    expect(effectFns.length).toBe(1);
+    effectFns[0]();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(intervals.length).toBe(1);
+    intervals[0]();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(refreshCount).toBe(0);
+  });
 });

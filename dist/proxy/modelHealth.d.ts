@@ -33,8 +33,18 @@ export declare function sortCustomModels<T extends {
     name: string;
 }>(models: T[]): T[];
 export type ContextCardStyle = 'obsidian' | 'hud' | 'prism' | 'bento' | 'precision';
+export type ModelSelectorColumns = 1 | 2 | 3;
+export type ModelSelectorGridStyle = 'clean' | 'pill' | 'divider';
+export type ModelSelectorCellFill = 'tinted' | 'panel';
+export type ModelSelectorDensity = 'normal' | 'compact';
+export type ModelSelectorLongNames = 'autofit' | 'span' | 'truncate';
 export declare const CONTEXT_CARD_STYLES: readonly ContextCardStyle[];
 export declare function isContextCardStyle(value: unknown): value is ContextCardStyle;
+export declare function normalizeSelectorColumns(value: unknown): ModelSelectorColumns;
+export declare function normalizeSelectorGridStyle(value: unknown): ModelSelectorGridStyle;
+export declare function normalizeSelectorCellFill(value: unknown): ModelSelectorCellFill;
+export declare function normalizeSelectorDensity(value: unknown): ModelSelectorDensity;
+export declare function normalizeSelectorLongNames(value: unknown): ModelSelectorLongNames;
 export interface ModelDisplaySettings {
     showStatusEmoji: boolean;
     showProviderName?: boolean;
@@ -47,6 +57,11 @@ export interface ModelDisplaySettings {
     contextCardShowSession?: boolean;
     contextCardShowCost?: boolean;
     contextCardHistoryBars?: number;
+    modelSelectorColumns?: ModelSelectorColumns;
+    modelSelectorGridStyle?: ModelSelectorGridStyle;
+    modelSelectorCellFill?: ModelSelectorCellFill;
+    modelSelectorDensity?: ModelSelectorDensity;
+    modelSelectorLongNames?: ModelSelectorLongNames;
 }
 export declare function setDataDirectory(dir: string | undefined): void;
 export declare function getDisplaySettingsPath(dataDir?: string): string;

@@ -49,6 +49,11 @@ import {
   isContextCardStyle,
   isRecentModel,
   loadDisplaySettings,
+  normalizeSelectorCellFill,
+  normalizeSelectorColumns,
+  normalizeSelectorDensity,
+  normalizeSelectorGridStyle,
+  normalizeSelectorLongNames,
   saveDisplaySettings,
   type ModelDisplaySettings,
 } from './proxy/modelHealth';
@@ -582,6 +587,26 @@ export function createModelActions(
           typeof input.contextCardHistoryBars === 'number' && Number.isFinite(input.contextCardHistoryBars)
             ? input.contextCardHistoryBars
             : current.contextCardHistoryBars ?? 14,
+        modelSelectorColumns:
+          input.modelSelectorColumns !== undefined
+            ? normalizeSelectorColumns(input.modelSelectorColumns)
+            : current.modelSelectorColumns ?? 1,
+        modelSelectorGridStyle:
+          input.modelSelectorGridStyle !== undefined
+            ? normalizeSelectorGridStyle(input.modelSelectorGridStyle)
+            : current.modelSelectorGridStyle ?? 'clean',
+        modelSelectorCellFill:
+          input.modelSelectorCellFill !== undefined
+            ? normalizeSelectorCellFill(input.modelSelectorCellFill)
+            : current.modelSelectorCellFill ?? 'tinted',
+        modelSelectorDensity:
+          input.modelSelectorDensity !== undefined
+            ? normalizeSelectorDensity(input.modelSelectorDensity)
+            : current.modelSelectorDensity ?? 'normal',
+        modelSelectorLongNames:
+          input.modelSelectorLongNames !== undefined
+            ? normalizeSelectorLongNames(input.modelSelectorLongNames)
+            : current.modelSelectorLongNames ?? 'autofit',
       };
       saveDisplaySettings(next, dataDir);
       return { success: true, ...next };

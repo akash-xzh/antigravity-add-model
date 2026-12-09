@@ -539,6 +539,21 @@ function createModelActions(manager) {
                 contextCardHistoryBars: typeof input.contextCardHistoryBars === 'number' && Number.isFinite(input.contextCardHistoryBars)
                     ? input.contextCardHistoryBars
                     : current.contextCardHistoryBars ?? 14,
+                modelSelectorColumns: input.modelSelectorColumns !== undefined
+                    ? (0, modelHealth_1.normalizeSelectorColumns)(input.modelSelectorColumns)
+                    : current.modelSelectorColumns ?? 1,
+                modelSelectorGridStyle: input.modelSelectorGridStyle !== undefined
+                    ? (0, modelHealth_1.normalizeSelectorGridStyle)(input.modelSelectorGridStyle)
+                    : current.modelSelectorGridStyle ?? 'clean',
+                modelSelectorCellFill: input.modelSelectorCellFill !== undefined
+                    ? (0, modelHealth_1.normalizeSelectorCellFill)(input.modelSelectorCellFill)
+                    : current.modelSelectorCellFill ?? 'tinted',
+                modelSelectorDensity: input.modelSelectorDensity !== undefined
+                    ? (0, modelHealth_1.normalizeSelectorDensity)(input.modelSelectorDensity)
+                    : current.modelSelectorDensity ?? 'normal',
+                modelSelectorLongNames: input.modelSelectorLongNames !== undefined
+                    ? (0, modelHealth_1.normalizeSelectorLongNames)(input.modelSelectorLongNames)
+                    : current.modelSelectorLongNames ?? 'autofit',
             };
             (0, modelHealth_1.saveDisplaySettings)(next, dataDir);
             return { success: true, ...next };

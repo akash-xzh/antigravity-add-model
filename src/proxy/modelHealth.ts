@@ -161,11 +161,37 @@ export function sortCustomModels<T extends { name: string }>(models: T[]): T[] {
 }
 
 export type ContextCardStyle = 'obsidian' | 'hud' | 'prism' | 'bento' | 'precision';
+export type ModelSelectorColumns = 1 | 2 | 3;
+export type ModelSelectorGridStyle = 'clean' | 'pill' | 'divider';
+export type ModelSelectorCellFill = 'tinted' | 'panel';
+export type ModelSelectorDensity = 'normal' | 'compact';
+export type ModelSelectorLongNames = 'autofit' | 'span' | 'truncate';
 
 export const CONTEXT_CARD_STYLES: readonly ContextCardStyle[] = ['obsidian', 'hud', 'prism', 'bento', 'precision'];
 
 export function isContextCardStyle(value: unknown): value is ContextCardStyle {
   return typeof value === 'string' && (CONTEXT_CARD_STYLES as readonly string[]).includes(value);
+}
+
+export function normalizeSelectorColumns(value: unknown): ModelSelectorColumns {
+  const n = typeof value === 'number' ? value : Number(value);
+  return n === 2 || n === 3 ? n : 1;
+}
+
+export function normalizeSelectorGridStyle(value: unknown): ModelSelectorGridStyle {
+  return value === 'pill' || value === 'divider' ? value : 'clean';
+}
+
+export function normalizeSelectorCellFill(value: unknown): ModelSelectorCellFill {
+  return value === 'panel' ? 'panel' : 'tinted';
+}
+
+export function normalizeSelectorDensity(value: unknown): ModelSelectorDensity {
+  return value === 'compact' ? 'compact' : 'normal';
+}
+
+export function normalizeSelectorLongNames(value: unknown): ModelSelectorLongNames {
+  return value === 'span' || value === 'truncate' ? value : 'autofit';
 }
 
 export interface ModelDisplaySettings {
@@ -180,6 +206,11 @@ export interface ModelDisplaySettings {
   contextCardShowSession?: boolean;
   contextCardShowCost?: boolean;
   contextCardHistoryBars?: number;
+  modelSelectorColumns?: ModelSelectorColumns;
+  modelSelectorGridStyle?: ModelSelectorGridStyle;
+  modelSelectorCellFill?: ModelSelectorCellFill;
+  modelSelectorDensity?: ModelSelectorDensity;
+  modelSelectorLongNames?: ModelSelectorLongNames;
 }
 
 const clampCardDuration = (value: unknown): number => {
@@ -233,6 +264,11 @@ export function loadDisplaySettings(dataDir?: string): ModelDisplaySettings {
         contextCardShowSession: true,
         contextCardShowCost: true,
         contextCardHistoryBars: 14,
+        modelSelectorColumns: 1,
+        modelSelectorGridStyle: 'clean',
+        modelSelectorCellFill: 'tinted',
+        modelSelectorDensity: 'normal',
+        modelSelectorLongNames: 'autofit',
       };
       cachedDisplaySettingsFilePath = filePath;
       cachedDisplaySettingsMtime = -1;
@@ -264,6 +300,11 @@ export function loadDisplaySettings(dataDir?: string): ModelDisplaySettings {
       contextCardShowSession: typeof parsed.contextCardShowSession === 'boolean' ? parsed.contextCardShowSession : true,
       contextCardShowCost: typeof parsed.contextCardShowCost === 'boolean' ? parsed.contextCardShowCost : true,
       contextCardHistoryBars: clampHistoryBars(parsed.contextCardHistoryBars),
+      modelSelectorColumns: normalizeSelectorColumns(parsed.modelSelectorColumns),
+      modelSelectorGridStyle: normalizeSelectorGridStyle(parsed.modelSelectorGridStyle),
+      modelSelectorCellFill: normalizeSelectorCellFill(parsed.modelSelectorCellFill),
+      modelSelectorDensity: normalizeSelectorDensity(parsed.modelSelectorDensity),
+      modelSelectorLongNames: normalizeSelectorLongNames(parsed.modelSelectorLongNames),
     };
     cachedDisplaySettingsFilePath = filePath;
     cachedDisplaySettingsMtime = stat.mtimeMs;
@@ -282,6 +323,11 @@ export function loadDisplaySettings(dataDir?: string): ModelDisplaySettings {
       contextCardShowSession: true,
       contextCardShowCost: true,
       contextCardHistoryBars: 14,
+      modelSelectorColumns: 1,
+      modelSelectorGridStyle: 'clean',
+      modelSelectorCellFill: 'tinted',
+      modelSelectorDensity: 'normal',
+      modelSelectorLongNames: 'autofit',
     };
     cachedDisplaySettingsFilePath = filePath;
     cachedDisplaySettingsMtime = -1;
@@ -305,6 +351,11 @@ export function saveDisplaySettings(settings: ModelDisplaySettings, dataDir?: st
       contextCardShowSession: settings.contextCardShowSession !== false,
       contextCardShowCost: settings.contextCardShowCost !== false,
       contextCardHistoryBars: clampHistoryBars(settings.contextCardHistoryBars),
+      modelSelectorColumns: normalizeSelectorColumns(settings.modelSelectorColumns),
+      modelSelectorGridStyle: normalizeSelectorGridStyle(settings.modelSelectorGridStyle),
+      modelSelectorCellFill: normalizeSelectorCellFill(settings.modelSelectorCellFill),
+      modelSelectorDensity: normalizeSelectorDensity(settings.modelSelectorDensity),
+      modelSelectorLongNames: normalizeSelectorLongNames(settings.modelSelectorLongNames),
     };
     writeJsonFileAtomicSync(filePath, payload);
     cachedDisplaySettings = payload;
