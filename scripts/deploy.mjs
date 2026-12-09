@@ -690,6 +690,17 @@ export async function deploy(options = {}, operations = {}) {
     swapTransaction(resources, staging, replacements, operations.rename);
     asar.uncache(files.archive);
     succeeded = true;
+    if (!options.restore && !options.stateDir && !options.env) {
+      try {
+        const originDir = path.join(os.homedir(), '.gemini', 'antigravity');
+        fs.mkdirSync(originDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(originDir, 'addon_origin.json'),
+          JSON.stringify({ repoDir: PROJECT, nodePath: process.execPath, resources }, null, 2),
+          'utf8',
+        );
+      } catch {}
+    }
     return {
       action: options.restore ? 'restore' : 'apply',
       resources,
@@ -795,6 +806,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       if (result.backup) console.log(`Original backup: ${result.backup}`);
       if (result.binaryMode === 'fixed')
         console.log('The recognized language-server endpoint requires local proxy port 50999.');
+      if (!options.check && (process.platform === 'win32' || process.platform === 'linux')) {
+        try {
+          const { installShortcuts, restoreOriginalShortcuts } = await import('./install-shortcut.mjs');
+          if (options.restore) restoreOriginalShortcuts({ resources: result.resources });
+          else installShortcuts({ resources: result.resources });
+        } catch (shortcutError) {
+          console.warn(`Warning: shortcut update skipped: ${shortcutError?.message || String(shortcutError)}`);
+        }
+      }
       if (!options.check)
         console.log('Reopen Antigravity manually. Runtime behavior still needs verification in the app.');
     }

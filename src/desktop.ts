@@ -1,4 +1,8 @@
 /** Custom-model integration installed alongside the current vendor desktop runtime. */
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { app, BrowserWindow, dialog, Notification as ElectronNotification, session } from 'electron';
 import { registerCustomModelHandlers } from './customIpc';
 import {
@@ -156,9 +160,73 @@ export function install(getLanguageServerPort: () => number): void {
     });
   });
 
+  let postUpdateSpawned = false;
+  const spawnPostUpdateWatcherIfPending = (): void => {
+    if (postUpdateSpawned || (process.platform !== 'win32' && process.platform !== 'linux')) return;
+    try {
+      const pendingDir =
+        process.platform === 'win32'
+          ? path.join(
+              process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+              'antigravity-updater',
+              'pending',
+            )
+          : path.join(
+              process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'),
+              'antigravity-updater',
+              'pending',
+            );
+      if (!fs.existsSync(pendingDir)) return;
+      const entries = fs.readdirSync(pendingDir);
+      const pendingPattern =
+        process.platform === 'win32' ? /\.(?:exe|json)$/i : /\.(?:AppImage|deb|rpm|tar\.gz|json)$/i;
+      const pendingFiles = entries.filter((name) => pendingPattern.test(name));
+      if (pendingFiles.length === 0) return;
+
+      const originFile = path.join(os.homedir(), '.gemini', 'antigravity', 'addon_origin.json');
+      if (!fs.existsSync(originFile)) return;
+      const origin = JSON.parse(fs.readFileSync(originFile, 'utf8')) as {
+        repoDir?: string;
+        nodePath?: string;
+        resources?: string;
+      };
+      if (!origin?.repoDir || !origin?.nodePath) return;
+      const scriptPath = path.join(origin.repoDir, 'scripts', 'post-update-repatch.mjs');
+      if (!fs.existsSync(scriptPath) || !fs.existsSync(origin.nodePath)) return;
+      const targetResources = process.resourcesPath || origin.resources;
+      if (!targetResources) return;
+
+      // Ignore stale updater cache files left behind after an update already installed.
+      const asarPath = path.join(targetResources, 'app.asar');
+      if (fs.existsSync(asarPath)) {
+        const asarMtimeMs = fs.statSync(asarPath).mtimeMs;
+        const hasFreshPending = pendingFiles.some((name) => {
+          try {
+            return fs.statSync(path.join(pendingDir, name)).mtimeMs > asarMtimeMs + 1000;
+          } catch {
+            return false;
+          }
+        });
+        if (!hasFreshPending) return;
+      }
+
+      postUpdateSpawned = true;
+      const child = spawn(origin.nodePath, [scriptPath, '--watch-update', '--resources', targetResources], {
+        cwd: origin.repoDir,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+    } catch {
+      /* Never block app quit if post-update watcher cannot be spawned. */
+    }
+  };
+
   let proxyStopped = false;
   let stoppingProxy = false;
   app.on('will-quit', (event?: { preventDefault?: () => void }) => {
+    spawnPostUpdateWatcherIfPending();
     if (proxyStopped) return;
     if (stoppingProxy) {
       event?.preventDefault?.();

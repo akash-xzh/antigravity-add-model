@@ -1,7 +1,14 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.install = install;
 /** Custom-model integration installed alongside the current vendor desktop runtime. */
+const node_child_process_1 = require("node:child_process");
+const node_fs_1 = __importDefault(require("node:fs"));
+const node_os_1 = __importDefault(require("node:os"));
+const node_path_1 = __importDefault(require("node:path"));
 const electron_1 = require("electron");
 const customIpc_1 = require("./customIpc");
 const proxy_1 = require("./proxy");
@@ -146,9 +153,65 @@ function install(getLanguageServerPort) {
             console.error('[Model Patch] Preload failed:', error);
         });
     });
+    let postUpdateSpawned = false;
+    const spawnPostUpdateWatcherIfPending = () => {
+        if (postUpdateSpawned || (process.platform !== 'win32' && process.platform !== 'linux'))
+            return;
+        try {
+            const pendingDir = process.platform === 'win32'
+                ? node_path_1.default.join(process.env.LOCALAPPDATA || node_path_1.default.join(node_os_1.default.homedir(), 'AppData', 'Local'), 'antigravity-updater', 'pending')
+                : node_path_1.default.join(process.env.XDG_CACHE_HOME || node_path_1.default.join(node_os_1.default.homedir(), '.cache'), 'antigravity-updater', 'pending');
+            if (!node_fs_1.default.existsSync(pendingDir))
+                return;
+            const entries = node_fs_1.default.readdirSync(pendingDir);
+            const pendingPattern = process.platform === 'win32' ? /\.(?:exe|json)$/i : /\.(?:AppImage|deb|rpm|tar\.gz|json)$/i;
+            const pendingFiles = entries.filter((name) => pendingPattern.test(name));
+            if (pendingFiles.length === 0)
+                return;
+            const originFile = node_path_1.default.join(node_os_1.default.homedir(), '.gemini', 'antigravity', 'addon_origin.json');
+            if (!node_fs_1.default.existsSync(originFile))
+                return;
+            const origin = JSON.parse(node_fs_1.default.readFileSync(originFile, 'utf8'));
+            if (!origin?.repoDir || !origin?.nodePath)
+                return;
+            const scriptPath = node_path_1.default.join(origin.repoDir, 'scripts', 'post-update-repatch.mjs');
+            if (!node_fs_1.default.existsSync(scriptPath) || !node_fs_1.default.existsSync(origin.nodePath))
+                return;
+            const targetResources = process.resourcesPath || origin.resources;
+            if (!targetResources)
+                return;
+            // Ignore stale updater cache files left behind after an update already installed.
+            const asarPath = node_path_1.default.join(targetResources, 'app.asar');
+            if (node_fs_1.default.existsSync(asarPath)) {
+                const asarMtimeMs = node_fs_1.default.statSync(asarPath).mtimeMs;
+                const hasFreshPending = pendingFiles.some((name) => {
+                    try {
+                        return node_fs_1.default.statSync(node_path_1.default.join(pendingDir, name)).mtimeMs > asarMtimeMs + 1000;
+                    }
+                    catch {
+                        return false;
+                    }
+                });
+                if (!hasFreshPending)
+                    return;
+            }
+            postUpdateSpawned = true;
+            const child = (0, node_child_process_1.spawn)(origin.nodePath, [scriptPath, '--watch-update', '--resources', targetResources], {
+                cwd: origin.repoDir,
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: true,
+            });
+            child.unref();
+        }
+        catch {
+            /* Never block app quit if post-update watcher cannot be spawned. */
+        }
+    };
     let proxyStopped = false;
     let stoppingProxy = false;
     electron_1.app.on('will-quit', (event) => {
+        spawnPostUpdateWatcherIfPending();
         if (proxyStopped)
             return;
         if (stoppingProxy) {
