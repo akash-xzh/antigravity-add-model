@@ -201,6 +201,7 @@ export interface ModelDisplaySettings {
   contextCardAnimateOnOpen?: boolean;
   contextCardAnimDurationMs?: number;
   contextCardWidth?: number;
+  contextCardScale?: number;
   contextCardShowHistory?: boolean;
   contextCardShowSparkline?: boolean;
   contextCardShowSession?: boolean;
@@ -222,6 +223,10 @@ const clampCardDuration = (value: unknown): number => {
 const clampCardWidth = (value: unknown): number => {
   const n = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(n) ? Math.min(440, Math.max(320, Math.round(n))) : 364;
+};
+const clampCardScale = (value: unknown): number => {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? Math.min(105, Math.max(65, Math.round(n))) : 100;
 };
 const clampHistoryBars = (value: unknown): number => {
   const n = typeof value === 'number' ? value : Number(value);
@@ -261,6 +266,7 @@ export function loadDisplaySettings(dataDir?: string): ModelDisplaySettings {
         contextCardAnimateOnOpen: true,
         contextCardAnimDurationMs: 1150,
         contextCardWidth: 364,
+        contextCardScale: 100,
         contextCardShowHistory: true,
         contextCardShowSparkline: true,
         contextCardShowSession: true,
@@ -298,6 +304,7 @@ export function loadDisplaySettings(dataDir?: string): ModelDisplaySettings {
         typeof parsed.contextCardAnimateOnOpen === 'boolean' ? parsed.contextCardAnimateOnOpen : true,
       contextCardAnimDurationMs: clampCardDuration(parsed.contextCardAnimDurationMs),
       contextCardWidth: clampCardWidth(parsed.contextCardWidth),
+      contextCardScale: clampCardScale(parsed.contextCardScale),
       contextCardShowHistory: typeof parsed.contextCardShowHistory === 'boolean' ? parsed.contextCardShowHistory : true,
       contextCardShowSparkline:
         typeof parsed.contextCardShowSparkline === 'boolean' ? parsed.contextCardShowSparkline : true,
@@ -324,6 +331,7 @@ export function loadDisplaySettings(dataDir?: string): ModelDisplaySettings {
       contextCardAnimateOnOpen: true,
       contextCardAnimDurationMs: 1150,
       contextCardWidth: 364,
+      contextCardScale: 100,
       contextCardShowHistory: true,
       contextCardShowSparkline: true,
       contextCardShowSession: true,
@@ -354,6 +362,7 @@ export function saveDisplaySettings(settings: ModelDisplaySettings, dataDir?: st
       contextCardAnimateOnOpen: settings.contextCardAnimateOnOpen !== false,
       contextCardAnimDurationMs: clampCardDuration(settings.contextCardAnimDurationMs),
       contextCardWidth: clampCardWidth(settings.contextCardWidth),
+      contextCardScale: clampCardScale(settings.contextCardScale),
       contextCardShowHistory: settings.contextCardShowHistory !== false,
       contextCardShowSparkline: settings.contextCardShowSparkline !== false,
       contextCardShowSession: settings.contextCardShowSession !== false,

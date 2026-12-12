@@ -212,6 +212,10 @@ const clampCardWidth = (value) => {
     const n = typeof value === 'number' ? value : Number(value);
     return Number.isFinite(n) ? Math.min(440, Math.max(320, Math.round(n))) : 364;
 };
+const clampCardScale = (value) => {
+    const n = typeof value === 'number' ? value : Number(value);
+    return Number.isFinite(n) ? Math.min(105, Math.max(65, Math.round(n))) : 100;
+};
 const clampHistoryBars = (value) => {
     const n = typeof value === 'number' ? value : Number(value);
     return Number.isFinite(n) ? Math.min(24, Math.max(8, Math.round(n))) : 14;
@@ -246,6 +250,7 @@ function loadDisplaySettings(dataDir) {
                 contextCardAnimateOnOpen: true,
                 contextCardAnimDurationMs: 1150,
                 contextCardWidth: 364,
+                contextCardScale: 100,
                 contextCardShowHistory: true,
                 contextCardShowSparkline: true,
                 contextCardShowSession: true,
@@ -280,6 +285,7 @@ function loadDisplaySettings(dataDir) {
             contextCardAnimateOnOpen: typeof parsed.contextCardAnimateOnOpen === 'boolean' ? parsed.contextCardAnimateOnOpen : true,
             contextCardAnimDurationMs: clampCardDuration(parsed.contextCardAnimDurationMs),
             contextCardWidth: clampCardWidth(parsed.contextCardWidth),
+            contextCardScale: clampCardScale(parsed.contextCardScale),
             contextCardShowHistory: typeof parsed.contextCardShowHistory === 'boolean' ? parsed.contextCardShowHistory : true,
             contextCardShowSparkline: typeof parsed.contextCardShowSparkline === 'boolean' ? parsed.contextCardShowSparkline : true,
             contextCardShowSession: typeof parsed.contextCardShowSession === 'boolean' ? parsed.contextCardShowSession : true,
@@ -306,6 +312,7 @@ function loadDisplaySettings(dataDir) {
             contextCardAnimateOnOpen: true,
             contextCardAnimDurationMs: 1150,
             contextCardWidth: 364,
+            contextCardScale: 100,
             contextCardShowHistory: true,
             contextCardShowSparkline: true,
             contextCardShowSession: true,
@@ -335,6 +342,7 @@ function saveDisplaySettings(settings, dataDir) {
             contextCardAnimateOnOpen: settings.contextCardAnimateOnOpen !== false,
             contextCardAnimDurationMs: clampCardDuration(settings.contextCardAnimDurationMs),
             contextCardWidth: clampCardWidth(settings.contextCardWidth),
+            contextCardScale: clampCardScale(settings.contextCardScale),
             contextCardShowHistory: settings.contextCardShowHistory !== false,
             contextCardShowSparkline: settings.contextCardShowSparkline !== false,
             contextCardShowSession: settings.contextCardShowSession !== false,

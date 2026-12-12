@@ -567,6 +567,10 @@ export function createModelActions(
           typeof input.contextCardWidth === 'number' && Number.isFinite(input.contextCardWidth)
             ? input.contextCardWidth
             : current.contextCardWidth ?? 364,
+        contextCardScale:
+          typeof input.contextCardScale === 'number' && Number.isFinite(input.contextCardScale)
+            ? input.contextCardScale
+            : current.contextCardScale ?? 100,
         contextCardShowHistory:
           typeof input.contextCardShowHistory === 'boolean'
             ? input.contextCardShowHistory

@@ -52,6 +52,7 @@ export interface ModelDisplaySettings {
     contextCardAnimateOnOpen?: boolean;
     contextCardAnimDurationMs?: number;
     contextCardWidth?: number;
+    contextCardScale?: number;
     contextCardShowHistory?: boolean;
     contextCardShowSparkline?: boolean;
     contextCardShowSession?: boolean;

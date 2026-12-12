@@ -21,6 +21,7 @@ window.addEventListener('DOMContentLoaded', () => {
         animateOnOpen: true,
         animDurationMs: 1150,
         cardWidth: 364,
+        cardScale: 100,
         showHistory: true,
         showSparkline: true,
         showSession: true,
@@ -106,6 +107,9 @@ window.addEventListener('DOMContentLoaded', () => {
             if (typeof res.contextCardWidth === 'number' && Number.isFinite(res.contextCardWidth)) {
                 cardSettings.cardWidth = Math.min(440, Math.max(320, Math.round(res.contextCardWidth)));
             }
+            if (typeof res.contextCardScale === 'number' && Number.isFinite(res.contextCardScale)) {
+                cardSettings.cardScale = Math.min(105, Math.max(65, Math.round(res.contextCardScale)));
+            }
             if (typeof res.contextCardShowHistory === 'boolean')
                 cardSettings.showHistory = res.contextCardShowHistory;
             if (typeof res.contextCardShowSparkline === 'boolean')
@@ -158,6 +162,8 @@ window.addEventListener('DOMContentLoaded', () => {
             payload.contextCardAnimDurationMs = patch.animDurationMs;
         if (patch.cardWidth !== undefined)
             payload.contextCardWidth = patch.cardWidth;
+        if (patch.cardScale !== undefined)
+            payload.contextCardScale = patch.cardScale;
         if (patch.showHistory !== undefined)
             payload.contextCardShowHistory = patch.showHistory;
         if (patch.showSparkline !== undefined)
@@ -204,7 +210,7 @@ window.addEventListener('DOMContentLoaded', () => {
         '.agy-compact-toast-title{font-weight:600;font-size:12px;color:#34d399;display:flex;align-items:center;gap:6px}' +
         '.agy-compact-toast-sub{font-size:11px;color:var(--muted-foreground,#a1a1aa);font-variant-numeric:tabular-nums}' +
         '.agy-custom-err-detail{margin:4px 0 2px;padding:5px 9px;border-radius:7px;border:1px solid color-mix(in srgb,#f87171 32%,var(--border,rgba(128,128,128,.25)));background:color-mix(in srgb,#f87171 8%,transparent);color:color-mix(in srgb,#fca5a5 85%,var(--foreground,#e4e4e7));font-size:11.5px;line-height:1.4;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-word;max-width:640px}' +
-        '.agy-ctx-popover{position:fixed;z-index:9999999;width:360px;max-width:calc(100vw - 16px);border-radius:16px;font:12.5px/1.4 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;pointer-events:auto;box-sizing:border-box;user-select:none;transform-origin:bottom center}' +
+        '.agy-ctx-popover{position:fixed;z-index:9999999;width:360px;max-width:calc(100vw - 16px);border-radius:16px;font:12.5px/1.4 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif;pointer-events:auto;box-sizing:border-box;user-select:none;transform-origin:top left}' +
         '@keyframes agy-ctx-card-in{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}' +
         '.agy-ctx-popover[data-animate="true"]{animation:agy-ctx-card-in 240ms cubic-bezier(.16,1,.3,1) both}' +
         '.agy-ctx-popover *{box-sizing:border-box}' +
@@ -1461,6 +1467,7 @@ window.addEventListener('DOMContentLoaded', () => {
             ]
                 .map(([w, lbl]) => `<button type="button" class="agy-ctx-set-width-pill" data-agy-pick-width="${w}" data-selected="${cardSettings.cardWidth === w}">${lbl}</button>`)
                 .join('')}</div></div>` +
+            `<div class="agy-ctx-set-range-row"><div class="agy-ctx-set-range-head"><span>Scale</span><span class="agy-ctx-set-range-val" data-agy-scale-val>${cardSettings.cardScale}%</span></div><input class="agy-ctx-set-range" type="range" min="65" max="105" step="5" value="${cardSettings.cardScale}" data-agy-setting="cardScale"></div>` +
             renderSwitchRow('Compact view', 'collapsed', cardCollapsed, 'Keep only the top summary visible') +
             renderSwitchRow('Animate on open', 'animateOnOpen', cardSettings.animateOnOpen) +
             `<div class="agy-ctx-set-range-row"><div class="agy-ctx-set-range-head"><span>Duration</span><span class="agy-ctx-set-range-val" data-agy-duration-val>${cardSettings.animDurationMs}ms</span></div><input class="agy-ctx-set-range" type="range" min="300" max="2000" step="50" value="${cardSettings.animDurationMs}" data-agy-setting="animDurationMs"></div>` +
@@ -1704,6 +1711,11 @@ window.addEventListener('DOMContentLoaded', () => {
                 if (readout)
                     readout.textContent = `${val}`;
             }
+            else if (key === 'cardScale') {
+                const readout = pop.querySelector('[data-agy-scale-val]');
+                if (readout)
+                    readout.textContent = `${val}%`;
+            }
         });
         pop.addEventListener('change', (event) => {
             const input = event.target?.closest('input[data-agy-setting]');
@@ -1717,6 +1729,10 @@ window.addEventListener('DOMContentLoaded', () => {
             else if (key === 'historyBars') {
                 const val = Math.min(24, Math.max(8, Math.round(Number(input.value) || 14)));
                 persistCardSettings({ historyBars: val });
+            }
+            else if (key === 'cardScale') {
+                const val = Math.min(105, Math.max(65, Math.round(Number(input.value) || 100)));
+                persistCardSettings({ cardScale: val });
             }
             else if (key === 'collapsed') {
                 cardCollapsed = input.checked;
@@ -1821,6 +1837,7 @@ window.addEventListener('DOMContentLoaded', () => {
             wirePopoverInteractions(pop, state);
         }
         pop.style.width = `${cardSettings.cardWidth}px`;
+        pop.style.scale = !settingsOpen && cardSettings.cardScale !== 100 ? String(cardSettings.cardScale / 100) : '';
         pop.dataset.cardStyle = cardSettings.style;
         pop.dataset.collapsed = String(cardCollapsed);
         if (settingsOpen) {
