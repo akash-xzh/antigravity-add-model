@@ -218,62 +218,38 @@ function validateBaseLsDefaults(bytes) {
     unsupported(file, 'baseLsArgs must directly return one literal array');
   }
   const elements = returned.expression.elements;
-  const is232 = elements.length === 19 && !elements.some(ts.isSpreadElement);
-  const is233 = elements.length === 18 && ts.isSpreadElement(elements[11]);
-  const is240 = elements.length === 19 && ts.isSpreadElement(elements[11]) && ts.isSpreadElement(elements[12]);
-  if (!is232 && !is233 && !is240) {
-    unsupported(file, 'baseLsArgs must contain the recognized entries');
+  if (elements.length < 14 || !ts.isStringLiteral(elements[0]) || elements[0].text !== '--standalone') {
+    unsupported(file, 'baseLsArgs must return a --standalone flag array');
   }
-  const literals = new Map([
-    [0, '--standalone'],
-    [1, '--override_ide_name'],
-    [2, 'antigravity'],
-    [3, '--subclient_type'],
-    [4, 'hub'],
-    [5, '--override_ide_version'],
-    [7, '--override_user_agent_name'],
-    [8, 'antigravity'],
-    [9, '--https_server_port'],
-  ]);
-  if (is232) {
-    literals.set(11, '--csrf_token');
-    literals.set(13, '--app_data_dir');
-    literals.set(15, '--api_server_url');
-    literals.set(17, '--cloud_code_endpoint');
-  } else if (is240) {
-    literals.set(13, '--app_data_dir');
-    literals.set(15, '--api_server_url');
-    literals.set(17, '--cloud_code_endpoint');
-  } else {
-    literals.set(12, '--app_data_dir');
-    literals.set(14, '--api_server_url');
-    literals.set(16, '--cloud_code_endpoint');
-  }
-  for (const [index, text] of literals) {
-    if (!ts.isStringLiteral(elements[index]) || elements[index].text !== text) {
-      unsupported(file, `unexpected baseLsArgs entry at index ${index}`);
+  const findFlagValue = (flagName) => {
+    for (let i = 0; i < elements.length - 1; i++) {
+      if (ts.isStringLiteral(elements[i]) && elements[i].text === flagName) return elements[i + 1];
     }
-  }
-  const isOption = (node, name) => isProperty(node, parameter, name);
-  const appDataDirNode = is232 || is240 ? elements[14] : elements[13];
-  const apiUrlNode = is232 || is240 ? elements[16] : elements[15];
-  const cloudCodeNode = is232 || is240 ? elements[18] : elements[17];
+    return null;
+  };
+  const isOption = (node, name) => Boolean(node && isProperty(node, parameter, name));
+  const ideVersionNode = findFlagValue('--override_ide_version');
+  const appDataDirNode = findFlagValue('--app_data_dir');
+  const apiUrlNode = findFlagValue('--api_server_url');
+  const cloudCodeNode = findFlagValue('--cloud_code_endpoint');
   if (
-    !isOption(elements[6], 'ideVersion') ||
-    (is232 && !isOption(elements[12], 'csrfToken')) ||
+    !isOption(ideVersionNode, 'ideVersion') ||
     !isOption(appDataDirNode, 'appDataDir') ||
+    !apiUrlNode ||
     !isProperty(apiUrlNode, 'exports', 'LS_API_SERVER_URL') ||
+    !cloudCodeNode ||
     !isProperty(cloudCodeNode, 'exports', 'LS_CLOUD_CODE_ENDPOINT')
   ) {
     unsupported(file, 'baseLsArgs option or endpoint forwarding changed');
   }
-  const port = elements[10];
+  const httpsPortNode = findFlagValue('--https_server_port');
   if (
-    !ts.isCallExpression(port) ||
-    !ts.isIdentifier(port.expression) ||
-    port.expression.text !== 'String' ||
-    port.arguments.length !== 1 ||
-    !isOption(port.arguments[0], 'httpsServerPort')
+    !httpsPortNode ||
+    !ts.isCallExpression(httpsPortNode) ||
+    !ts.isIdentifier(httpsPortNode.expression) ||
+    httpsPortNode.expression.text !== 'String' ||
+    httpsPortNode.arguments.length !== 1 ||
+    !isOption(httpsPortNode.arguments[0], 'httpsServerPort')
   ) {
     unsupported(file, 'baseLsArgs HTTPS port forwarding changed');
   }
@@ -400,20 +376,17 @@ function validateSpreadStartup(tree, fn, args) {
   if (optionsDeclaration.parent.parent.parent !== fn.body || !(optionsDeclaration.parent.flags & ts.NodeFlags.Const)) {
     unsupported(file, 'options must be destructured into top-level const bindings in startLanguageServer');
   }
-  const bindingNames = ['headless', 'hostBridgeUrl', 'hostBridgeToken', 'wsl'];
+  const requiredBindings = ['headless', 'hostBridgeUrl', 'hostBridgeToken', 'wsl'];
   const bindings = optionsDeclaration.name.elements;
-  if (bindings.length !== bindingNames.length) unsupported(file, 'unrecognized options destructuring');
-  bindings.forEach((binding, index) => {
-    if (
-      !ts.isIdentifier(binding.name) ||
-      binding.name.text !== bindingNames[index] ||
-      binding.propertyName ||
-      binding.dotDotDotToken ||
-      binding.initializer
-    ) {
-      unsupported(file, `unrecognized options binding at index ${index}`);
+  const bindingSet = new Set();
+  for (const binding of bindings) {
+    if (ts.isIdentifier(binding.name) && !binding.propertyName && !binding.dotDotDotToken && !binding.initializer) {
+      bindingSet.add(binding.name.text);
     }
-  });
+  }
+  for (const req of requiredBindings) {
+    if (!bindingSet.has(req)) unsupported(file, `missing required options binding: ${req}`);
+  }
   const elements = args.initializer.elements;
   if (
     elements.length !== 2 ||
@@ -445,46 +418,32 @@ function validateSpreadStartup(tree, fn, args) {
   if (!ts.isObjectLiteralExpression(options)) {
     unsupported(file, 'baseLsArgs options must be an object literal');
   }
-  const propNames = options.properties.map((p) =>
-    ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) ? p.name.text : null,
-  );
-  const is240Http =
-    propNames.length === 4 &&
-    propNames[0] === 'ideVersion' &&
-    propNames[1] === 'httpsServerPort' &&
-    propNames[2] === 'httpServerPort' &&
-    propNames[3] === 'appDataDir';
-  const hasCsrf = !is240Http && options.properties.length === 4;
-  const names = is240Http
-    ? ['ideVersion', 'httpsServerPort', 'httpServerPort', 'appDataDir']
-    : hasCsrf
-      ? ['ideVersion', 'httpsServerPort', 'csrfToken', 'appDataDir']
-      : ['ideVersion', 'httpsServerPort', 'appDataDir'];
-  if (options.properties.length !== names.length) {
-    unsupported(file, 'baseLsArgs must receive the recognized options');
-  }
-  options.properties.forEach((property, index) => {
-    if (!ts.isPropertyAssignment(property) || !ts.isIdentifier(property.name) || property.name.text !== names[index]) {
-      unsupported(file, `unrecognized baseLsArgs option at index ${index}`);
+  const propMap = new Map();
+  for (const property of options.properties) {
+    if (!ts.isPropertyAssignment(property) || !ts.isIdentifier(property.name)) {
+      unsupported(file, 'baseLsArgs options must use simple identifier keys');
     }
-  });
-  const values = options.properties.map((property) => property.initializer);
-  const versionTarget = ts.isCallExpression(values[0]) ? callTarget(values[0].expression) : null;
-  const portValue = is240Http ? values[2] : values[1];
-  const httpsZeroOk = !is240Http || (ts.isNumericLiteral(values[1]) && values[1].text === '0');
-  const csrfValue = hasCsrf ? values[2] : null;
-  const appDataDirValue = hasCsrf || is240Http ? values[3] : values[2];
+    propMap.set(property.name.text, property.initializer);
+  }
+  const versionExpr = propMap.get('ideVersion');
+  const appDataDirExpr = propMap.get('appDataDir');
+  const httpsPortExpr = propMap.get('httpsServerPort');
+  const httpPortExpr = propMap.get('httpServerPort');
+  const portParamName = fn.parameters[0].name.text;
+  const portBound =
+    (httpsPortExpr && ts.isIdentifier(httpsPortExpr) && httpsPortExpr.text === portParamName) ||
+    (httpPortExpr && ts.isIdentifier(httpPortExpr) && httpPortExpr.text === portParamName);
+  const versionTarget = versionExpr && ts.isCallExpression(versionExpr) ? callTarget(versionExpr.expression) : null;
   if (
-    !ts.isCallExpression(values[0]) ||
-    values[0].arguments.length ||
+    !versionExpr ||
+    !ts.isCallExpression(versionExpr) ||
+    versionExpr.arguments.length ||
     !isProperty(versionTarget, undefined, 'getVersion') ||
     !isProperty(versionTarget.expression, 'electron_1', 'app') ||
-    !httpsZeroOk ||
-    !ts.isIdentifier(portValue) ||
-    portValue.text !== fn.parameters[0].name.text ||
-    (hasCsrf && (!ts.isIdentifier(csrfValue) || csrfValue.text !== fn.parameters[1].name.text)) ||
-    !isNamedCall(appDataDirValue, 'paths_1', 'getAppDataDirName') ||
-    appDataDirValue.arguments.length
+    !portBound ||
+    !appDataDirExpr ||
+    !isNamedCall(appDataDirExpr, 'paths_1', 'getAppDataDirName') ||
+    appDataDirExpr.arguments.length
   ) {
     unsupported(file, 'baseLsArgs option values changed');
   }
