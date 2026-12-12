@@ -103,10 +103,11 @@ export function install(getLanguageServerPort: () => number): void {
         });
       } else if (url.pathname === '/main.js') {
         const token = typeof getUiMitmToken === 'function' ? getUiMitmToken() : '';
+        const proto = url.protocol === 'http:' ? 'http' : 'https';
         callback({
           redirectURL: token
-            ? `http://127.0.0.1:${proxyPort}/_ui/main.js?t=${encodeURIComponent(token)}`
-            : `http://127.0.0.1:${proxyPort}/_ui/main.js`,
+            ? `http://127.0.0.1:${proxyPort}/_ui/main.js?t=${encodeURIComponent(token)}&p=${proto}`
+            : `http://127.0.0.1:${proxyPort}/_ui/main.js?p=${proto}`,
         });
       } else {
         passThrough(details, callback);

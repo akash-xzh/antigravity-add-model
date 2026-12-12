@@ -1564,79 +1564,89 @@ function handleRequest(req, res) {
                 }
                 return;
             }
-            const lsReq = https.request({
-                host: '127.0.0.1',
-                port: lsPort,
-                path: '/main.js',
-                method: 'GET',
-                rejectUnauthorized: false,
-                headers: { 'accept-encoding': 'identity' },
-            }, (lsRes) => {
-                const chunks = [];
-                let failed = false;
-                const failLsRes = (err) => {
-                    if (failed)
-                        return;
-                    failed = true;
-                    if (err)
-                        electron_log_1.default.error('[Proxy] Error reading /main.js response from language server:', err);
-                    if (safeWriteHead(res, 502, { 'Content-Type': 'application/javascript; charset=utf-8', ...cors })) {
-                        res.end('console.error("[Model Patch] Error reading /main.js");');
-                    }
-                    lsRes.destroy();
+            const preferHttp = requestUrl.searchParams.get('p') === 'http';
+            const fetchMainJs = (useHttp, allowFallback) => {
+                const client = useHttp ? http : https;
+                const reqOpts = {
+                    host: '127.0.0.1',
+                    port: lsPort,
+                    path: '/main.js',
+                    method: 'GET',
+                    headers: { 'accept-encoding': 'identity' },
+                    ...(useHttp ? {} : { rejectUnauthorized: false }),
                 };
-                lsRes.once('error', failLsRes);
-                lsRes.once('aborted', () => failLsRes());
-                lsRes.on('data', (chunk) => chunks.push(chunk));
-                lsRes.on('end', () => {
-                    if (failed || stoppingProxy)
-                        return;
-                    const rawBuffer = Buffer.concat(chunks);
-                    try {
-                        const raw = rawBuffer.toString('utf8');
-                        const uiMitm = getUiMitm();
-                        const providerMap = uiMitm ? uiMitm.buildCustomProviderMap(loadCustomModels()) : {};
-                        const { code, patched, missed } = uiMitm
-                            ? uiMitm.patchMainJsModelSelector(raw, proxyPort, providerMap, (0, loopbackSecurity_1.getUiMitmToken)())
-                            : { code: raw, patched: false, missed: [] };
-                        electron_log_1.default.info(`[Proxy] Served MITM /main.js (patched=${patched}, providers=${Object.keys(providerMap).length})`);
-                        if (missed.length)
-                            electron_log_1.default.warn(`[Proxy] main.js effort patches not applicable to this build: ${missed.join(', ')}`);
-                        if (safeWriteHead(res, lsRes.statusCode || 200, {
-                            'Content-Type': 'application/javascript; charset=utf-8',
-                            ...cors,
-                            'Cache-Control': 'no-store',
-                        })) {
-                            res.end(code);
+                const lsReq = client.request(reqOpts, (lsRes) => {
+                    const chunks = [];
+                    let failed = false;
+                    const failLsRes = (err) => {
+                        if (failed)
+                            return;
+                        failed = true;
+                        if (err)
+                            electron_log_1.default.error('[Proxy] Error reading /main.js response from language server:', err);
+                        if (safeWriteHead(res, 502, { 'Content-Type': 'application/javascript; charset=utf-8', ...cors })) {
+                            res.end('console.error("[Model Patch] Error reading /main.js");');
                         }
-                    }
-                    catch (err) {
-                        electron_log_1.default.error('[Proxy] Failed to patch /main.js; serving unpatched fallback:', err);
-                        // Return HTTP 200 (not 500) so Chromium still executes the unpatched fallback bundle.
-                        if (safeWriteHead(res, lsRes.statusCode || 200, {
-                            'Content-Type': 'application/javascript; charset=utf-8',
-                            ...cors,
-                            'Cache-Control': 'no-store',
-                        })) {
-                            res.end(rawBuffer);
+                        lsRes.destroy();
+                    };
+                    lsRes.once('error', failLsRes);
+                    lsRes.once('aborted', () => failLsRes());
+                    lsRes.on('data', (chunk) => chunks.push(chunk));
+                    lsRes.on('end', () => {
+                        if (failed || stoppingProxy)
+                            return;
+                        const rawBuffer = Buffer.concat(chunks);
+                        try {
+                            const raw = rawBuffer.toString('utf8');
+                            const uiMitm = getUiMitm();
+                            const providerMap = uiMitm ? uiMitm.buildCustomProviderMap(loadCustomModels()) : {};
+                            const { code, patched, missed } = uiMitm
+                                ? uiMitm.patchMainJsModelSelector(raw, proxyPort, providerMap, (0, loopbackSecurity_1.getUiMitmToken)())
+                                : { code: raw, patched: false, missed: [] };
+                            electron_log_1.default.info(`[Proxy] Served MITM /main.js (patched=${patched}, providers=${Object.keys(providerMap).length})`);
+                            if (missed.length)
+                                electron_log_1.default.warn(`[Proxy] main.js effort patches not applicable to this build: ${missed.join(', ')}`);
+                            if (safeWriteHead(res, lsRes.statusCode || 200, {
+                                'Content-Type': 'application/javascript; charset=utf-8',
+                                ...cors,
+                                'Cache-Control': 'no-store',
+                            })) {
+                                res.end(code);
+                            }
                         }
+                        catch (err) {
+                            electron_log_1.default.error('[Proxy] Failed to patch /main.js; serving unpatched fallback:', err);
+                            // Return HTTP 200 (not 500) so Chromium still executes the unpatched fallback bundle.
+                            if (safeWriteHead(res, lsRes.statusCode || 200, {
+                                'Content-Type': 'application/javascript; charset=utf-8',
+                                ...cors,
+                                'Cache-Control': 'no-store',
+                            })) {
+                                res.end(rawBuffer);
+                            }
+                        }
+                    });
+                });
+                lsReq.setTimeout(15000, () => {
+                    lsReq.destroy();
+                    if (safeWriteHead(res, 504, { 'Content-Type': 'application/javascript; charset=utf-8', ...cors })) {
+                        res.end('console.error("[Model Patch] Timed out fetching /main.js");');
                     }
                 });
-            });
-            lsReq.setTimeout(15000, () => {
-                lsReq.destroy();
-                if (safeWriteHead(res, 504, { 'Content-Type': 'application/javascript; charset=utf-8', ...cors })) {
-                    res.end('console.error("[Model Patch] Timed out fetching /main.js");');
-                }
-            });
-            lsReq.on('error', (err) => {
-                electron_log_1.default.error('[Proxy] Error fetching /main.js from language server:', err);
-                if (safeWriteHead(res, 502, { 'Content-Type': 'application/javascript; charset=utf-8', ...cors })) {
-                    res.end('console.error("[Model Patch] Error fetching /main.js");');
-                }
-            });
-            trackUpstream(lsReq);
-            lsReq.end();
+                lsReq.on('error', (err) => {
+                    if (allowFallback) {
+                        fetchMainJs(!useHttp, false);
+                        return;
+                    }
+                    electron_log_1.default.error('[Proxy] Failed to fetch /main.js from language server:', err.message);
+                    if (safeWriteHead(res, 502, { 'Content-Type': 'application/javascript; charset=utf-8', ...cors })) {
+                        res.end('console.error("[Model Patch] Failed to fetch /main.js");');
+                    }
+                });
+                trackUpstream(lsReq);
+                lsReq.end();
+            };
+            fetchMainJs(preferHttp, true);
             return;
         }
         // 0. Intercept GetAvailableModels (redirected from Electron webRequest)

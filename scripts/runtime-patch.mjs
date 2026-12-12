@@ -220,7 +220,8 @@ function validateBaseLsDefaults(bytes) {
   const elements = returned.expression.elements;
   const is232 = elements.length === 19 && !elements.some(ts.isSpreadElement);
   const is233 = elements.length === 18 && ts.isSpreadElement(elements[11]);
-  if (!is232 && !is233) {
+  const is240 = elements.length === 19 && ts.isSpreadElement(elements[11]) && ts.isSpreadElement(elements[12]);
+  if (!is232 && !is233 && !is240) {
     unsupported(file, 'baseLsArgs must contain the recognized entries');
   }
   const literals = new Map([
@@ -239,6 +240,10 @@ function validateBaseLsDefaults(bytes) {
     literals.set(13, '--app_data_dir');
     literals.set(15, '--api_server_url');
     literals.set(17, '--cloud_code_endpoint');
+  } else if (is240) {
+    literals.set(13, '--app_data_dir');
+    literals.set(15, '--api_server_url');
+    literals.set(17, '--cloud_code_endpoint');
   } else {
     literals.set(12, '--app_data_dir');
     literals.set(14, '--api_server_url');
@@ -250,9 +255,9 @@ function validateBaseLsDefaults(bytes) {
     }
   }
   const isOption = (node, name) => isProperty(node, parameter, name);
-  const appDataDirNode = is232 ? elements[14] : elements[13];
-  const apiUrlNode = is232 ? elements[16] : elements[15];
-  const cloudCodeNode = is232 ? elements[18] : elements[17];
+  const appDataDirNode = is232 || is240 ? elements[14] : elements[13];
+  const apiUrlNode = is232 || is240 ? elements[16] : elements[15];
+  const cloudCodeNode = is232 || is240 ? elements[18] : elements[17];
   if (
     !isOption(elements[6], 'ideVersion') ||
     (is232 && !isOption(elements[12], 'csrfToken')) ||
@@ -440,10 +445,21 @@ function validateSpreadStartup(tree, fn, args) {
   if (!ts.isObjectLiteralExpression(options)) {
     unsupported(file, 'baseLsArgs options must be an object literal');
   }
-  const hasCsrf = options.properties.length === 4;
-  const names = hasCsrf
-    ? ['ideVersion', 'httpsServerPort', 'csrfToken', 'appDataDir']
-    : ['ideVersion', 'httpsServerPort', 'appDataDir'];
+  const propNames = options.properties.map((p) =>
+    ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) ? p.name.text : null,
+  );
+  const is240Http =
+    propNames.length === 4 &&
+    propNames[0] === 'ideVersion' &&
+    propNames[1] === 'httpsServerPort' &&
+    propNames[2] === 'httpServerPort' &&
+    propNames[3] === 'appDataDir';
+  const hasCsrf = !is240Http && options.properties.length === 4;
+  const names = is240Http
+    ? ['ideVersion', 'httpsServerPort', 'httpServerPort', 'appDataDir']
+    : hasCsrf
+      ? ['ideVersion', 'httpsServerPort', 'csrfToken', 'appDataDir']
+      : ['ideVersion', 'httpsServerPort', 'appDataDir'];
   if (options.properties.length !== names.length) {
     unsupported(file, 'baseLsArgs must receive the recognized options');
   }
@@ -454,14 +470,16 @@ function validateSpreadStartup(tree, fn, args) {
   });
   const values = options.properties.map((property) => property.initializer);
   const versionTarget = ts.isCallExpression(values[0]) ? callTarget(values[0].expression) : null;
-  const portValue = values[1];
+  const portValue = is240Http ? values[2] : values[1];
+  const httpsZeroOk = !is240Http || (ts.isNumericLiteral(values[1]) && values[1].text === '0');
   const csrfValue = hasCsrf ? values[2] : null;
-  const appDataDirValue = hasCsrf ? values[3] : values[2];
+  const appDataDirValue = hasCsrf || is240Http ? values[3] : values[2];
   if (
     !ts.isCallExpression(values[0]) ||
     values[0].arguments.length ||
     !isProperty(versionTarget, undefined, 'getVersion') ||
     !isProperty(versionTarget.expression, 'electron_1', 'app') ||
+    !httpsZeroOk ||
     !ts.isIdentifier(portValue) ||
     portValue.text !== fn.parameters[0].name.text ||
     (hasCsrf && (!ts.isIdentifier(csrfValue) || csrfValue.text !== fn.parameters[1].name.text)) ||

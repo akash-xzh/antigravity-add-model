@@ -1781,16 +1781,18 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): voi
         }
         return;
       }
-      const lsReq = https.request(
-        {
+      const preferHttp = requestUrl.searchParams.get('p') === 'http';
+      const fetchMainJs = (useHttp: boolean, allowFallback: boolean) => {
+        const client = useHttp ? http : https;
+        const reqOpts: https.RequestOptions = {
           host: '127.0.0.1',
           port: lsPort,
           path: '/main.js',
           method: 'GET',
-          rejectUnauthorized: false,
           headers: { 'accept-encoding': 'identity' },
-        },
-        (lsRes) => {
+          ...(useHttp ? {} : { rejectUnauthorized: false }),
+        };
+        const lsReq = client.request(reqOpts, (lsRes) => {
           const chunks: Buffer[] = [];
           let failed = false;
           const failLsRes = (err?: unknown) => {
@@ -1841,22 +1843,27 @@ function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): voi
               }
             }
           });
-        },
-      );
-      lsReq.setTimeout(15_000, () => {
-        lsReq.destroy();
-        if (safeWriteHead(res, 504, { 'Content-Type': 'application/javascript; charset=utf-8', ...cors })) {
-          res.end('console.error("[Model Patch] Timed out fetching /main.js");');
-        }
-      });
-      lsReq.on('error', (err) => {
-        log.error('[Proxy] Error fetching /main.js from language server:', err);
-        if (safeWriteHead(res, 502, { 'Content-Type': 'application/javascript; charset=utf-8', ...cors })) {
-          res.end('console.error("[Model Patch] Error fetching /main.js");');
-        }
-      });
-      trackUpstream(lsReq);
-      lsReq.end();
+        });
+        lsReq.setTimeout(15_000, () => {
+          lsReq.destroy();
+          if (safeWriteHead(res, 504, { 'Content-Type': 'application/javascript; charset=utf-8', ...cors })) {
+            res.end('console.error("[Model Patch] Timed out fetching /main.js");');
+          }
+        });
+        lsReq.on('error', (err) => {
+          if (allowFallback) {
+            fetchMainJs(!useHttp, false);
+            return;
+          }
+          log.error('[Proxy] Failed to fetch /main.js from language server:', err.message);
+          if (safeWriteHead(res, 502, { 'Content-Type': 'application/javascript; charset=utf-8', ...cors })) {
+            res.end('console.error("[Model Patch] Failed to fetch /main.js");');
+          }
+        });
+        trackUpstream(lsReq);
+        lsReq.end();
+      };
+      fetchMainJs(preferHttp, true);
       return;
     }
 
