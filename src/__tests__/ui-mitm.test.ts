@@ -394,4 +394,25 @@ describe('UI MITM Model Selector Patcher', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(refreshCount).toBe(0);
   });
+
+  it('patches Antigravity 2.40.0 Model Selector with dRd scroll wrapper, emptyMessage, and switch effort labels', () => {
+    const sample240 = `
+      var Dzc=["low","medium","high","xhigh","max"];
+      function Ezc(a){switch(a){case "low":return"Low";case "medium":return"Medium";case "high":return"High";case "xhigh":return"Extra";case "max":return"Max"}}
+      var Hzc=/^(.*?)\\s*\\((low|medium|high|xhigh|extra\\s+high|max)(?:\\s+thinking)?\\)\\s*$/i;
+      var Mzc=/-(low|medium|high|xhigh|max)$/;
+      var FU=a=>{if(!a.isCustom)return Gzc.get(a.value)??Izc(a.label)};
+      var fmt=(a,b)=>{var c=cW.get(b);if(c)return c=(b=fW(c,a))?c.groupsByKey.get(b.groupKey):void 0,b&&c&&c.byEffort.size>=2?{name:c.displayName,effort:b.effort}:{name:a.label};b=c?FU(a):void 0;return c&&b?{name:c.base,effort:b.effort}:{name:a.label}};
+      var nRd=({model:a})=>{if(v.kind==="effortGroup"){return F.createElement($K,{title:v.effortGroup.base},F.createElement(aL,{selected:v.baseActive,disabled:R,"data-testid":"model-selector-effort-group-row",onDesktopClick:()=>{}},F.createElement("span",{"data-testid":"model-selector-effort-group"},v.effortGroup.base)),F.createElement(SK,{side:"right",align:"start",className:"min-w-40 max-w-60"},null));}return F.createElement(TK,{"data-testid":"model-selector-item","data-model-label":Y,selected:P,disabled:R,onClick:()=>{}},null);};
+      var oRd=({group:a})=>F.createElement("div",{className:"flex flex-col gap-px"},a.options.map(b=>F.createElement(nRd,{key:b.label,model:b})));
+      var sRd=({upgrade:a}={})=>{var {groups:b,refreshModels:c,customModels:d,onAddCustomModel:f,onEditCustomModel:g,showCustomModelHeader:h,bestOfNConfig:k,isModelListLoading:l,emptyMessage:m}=ZU(),n=k?.isBestOfNEnabled??!1,p=a!==void 0&&!n,{available:q,locked:r}=F.useMemo(()=>p?pRd(b):{available:b,locked:[]},[p,b]);if(l)return F.createElement(SQd,{refreshModels:c});var t=b.some(v=>v.options.length>0);a=F.createElement(F.Fragment,null,F.createElement("div",{"data-testid":"model-selector-header",className:"text-sm px-2 pb-1 text-muted-foreground font-medium"},n?"Best of N Models":"Model"),t?q.map(v=>v.options.length>0&&F.createElement(oRd,{key:v.groupName,group:v})):F.createElement("div",{"data-testid":"model-selector-empty",className:"flex flex-col items-center gap-3 px-2 py-4"},F.createElement("span",{className:"text-sm opacity-50 text-center"},m??"No models available"),F.createElement(RQd,{refreshModels:c})),a&&r.length>0&&F.createElement(F.Fragment,null,q.some(v=>v.options.length>0)&&F.createElement(XK,{className:"shrink-0 !mx-0"}),F.createElement(rRd,{planLocked:r,upgrade:a})),h&&F.createElement(WQd,{customModels:d,onAddCustomModel:f,onEditCustomModel:g}));return F.createElement(dRd,null,a)};
+    `;
+    const out = patchMainJsModelSelector(sample240, 50999, { 'qwen 3': { providerName: 'Qubax' } });
+    expect(out.patched).toBe(true);
+    expect(out.missed).toEqual([]);
+    expect(out.code).toContain('F.createElement(dRd,null,pEl)');
+    expect(out.code).toContain('case "minimal":return"Minimal";case "extra":return"Extra";case "low":return"Low";');
+    expect(out.code).toContain('collisionBoundary:"viewport",className:"min-w-40 max-w-60"');
+    expect(() => new Function(out.code)).not.toThrow();
+  });
 });
