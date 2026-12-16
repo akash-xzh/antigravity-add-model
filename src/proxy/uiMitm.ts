@@ -174,7 +174,7 @@ function extractMainJsIdentifiers(source: string): ExtractedIdentifiers | null {
     new RegExp(`if\\(${escapeRegExp(loadingVar)}\\)return ${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{refreshModels:${escapeRegExp(refreshVar)}\\}\\)`),
   );
   const refreshMatch = j0cFullMatch.match(
-    new RegExp(`"No models available"\\),${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{refreshModels:${escapeRegExp(refreshVar)}\\}\\)`),
+    new RegExp(`"model-selector-empty"[\\s\\S]*?${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{refreshModels:${escapeRegExp(refreshVar)}\\}\\)`),
   );
   const customMatch = j0cFullMatch.match(
     new RegExp(`${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{customModels:[A-Za-z0-9_$]+,onAddCustomModel:[A-Za-z0-9_$]+,onEditCustomModel:[A-Za-z0-9_$]+\\}\\)`),
@@ -301,8 +301,12 @@ export function patchMainJsModelSelector(
    * custom model stays inside the model name ("Model (High)") instead of rendering as the dimmed
    * effort suffix official models use. A renamed build is reported instead of silently unpatched.
    */
-  const effortPatches: [name: string, find: string | string[], replace: string | string[]][] = [
-    ['effort order', '["low","medium","high","xhigh","max"]', '["minimal","low","medium","high","xhigh","extra","max"]'],
+  const effortPatches: [name: string, find: string | RegExp | Array<string | RegExp>, replace: string | ((...args: string[]) => string) | Array<string | ((...args: string[]) => string)>][] = [
+    [
+      'effort order',
+      ['["low","medium","high","xhigh","max"]', /"((?:[a-z]+ )*)low medium high xhigh max"\.split\(" "\)/g],
+      ['["minimal","low","medium","high","xhigh","extra","max"]', '"$1minimal low medium high xhigh extra max".split(" ")'],
+    ],
     [
       'effort labels',
       ['={low:"Low",', 'case "low":return"Low";'],
@@ -310,16 +314,14 @@ export function patchMainJsModelSelector(
     ],
     [
       'label effort pattern',
-      [
-        '=/^(.*?)\\s*\\((low|medium|high|xhigh|max)(?:\\s+thinking)?\\)\\s*$/i',
-        '=/^(.*?)\\s*\\((low|medium|high|xhigh|extra\\s+high|max)(?:\\s+thinking)?\\)\\s*$/i',
-      ],
-      [
-        '=/^(.*?)\\s*\\((minimal|low|medium|high|xhigh|extra|max)(?:\\s+thinking)?\\)\\s*$/i',
-        '=/^(.*?)\\s*\\((minimal|low|medium|high|xhigh|extra\\s+high|extra|max)(?:\\s+thinking)?\\)\\s*$/i',
-      ],
+      [/=\/\^\(\.\*\?\)\\s\*\\\(\(((?:[a-z\\s+]+\|)*low\|medium\|high\|xhigh(?:\|extra\\s\+high)?\|max)\)\(\?:\\s\+thinking\)\?\\\)\\s\*\$\/i/g],
+      [(_full: string, inner: string) => `=/^(.*?)\\s*\\((minimal|${inner.replace(/\|max$/, '|extra|max')})(?:\\s+thinking)?\\)\\s*$/i`],
     ],
-    ['modelId effort pattern', '=/-(low|medium|high|xhigh|max)$/', '=/-(minimal|low|medium|high|xhigh|extra|max)$/'],
+    [
+      'modelId effort pattern',
+      [/=\/-\(((?:[a-z]+\|)*low\|medium\|high\|xhigh\|max)\)\$\//g],
+      [(_full: string, inner: string) => `=/-(minimal|${inner.replace(/\|max$/, '|extra|max')})$/`],
+    ],
   ];
   const geminiFilter = 'a?a.toLowerCase().includes("gemini"):!1';
   if (code.includes(geminiFilter)) {
@@ -345,10 +347,22 @@ export function patchMainJsModelSelector(
     const replaces = Array.isArray(replaceSpec) ? replaceSpec : [replaceSpec];
     let matched = false;
     for (let i = 0; i < finds.length; i++) {
-      if (code.includes(finds[i])) {
-        code = code.split(finds[i]).join(replaces[i]);
-        matched = true;
-        break;
+      const f = finds[i];
+      const r = replaces[i];
+      if (typeof f === 'string') {
+        if (code.includes(f)) {
+          code = code.split(f).join(String(r));
+          matched = true;
+          break;
+        }
+      } else {
+        f.lastIndex = 0;
+        if (f.test(code)) {
+          f.lastIndex = 0;
+          code = typeof r === 'function' ? code.replace(f, r) : code.replace(f, r);
+          matched = true;
+          break;
+        }
       }
     }
     if (!matched) missed.push(name);

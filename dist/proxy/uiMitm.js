@@ -139,7 +139,7 @@ function extractMainJsIdentifiers(source) {
         return null;
     const [, refreshVar, loadingVar, contextHook] = ctxMatch;
     const loadingMatch = j0cFullMatch.match(new RegExp(`if\\(${escapeRegExp(loadingVar)}\\)return ${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{refreshModels:${escapeRegExp(refreshVar)}\\}\\)`));
-    const refreshMatch = j0cFullMatch.match(new RegExp(`"No models available"\\),${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{refreshModels:${escapeRegExp(refreshVar)}\\}\\)`));
+    const refreshMatch = j0cFullMatch.match(new RegExp(`"model-selector-empty"[\\s\\S]*?${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{refreshModels:${escapeRegExp(refreshVar)}\\}\\)`));
     const customMatch = j0cFullMatch.match(new RegExp(`${escapedReactVar}\\.createElement\\(([A-Za-z0-9_$]+),\\{customModels:[A-Za-z0-9_$]+,onAddCustomModel:[A-Za-z0-9_$]+,onEditCustomModel:[A-Za-z0-9_$]+\\}\\)`));
     if (!loadingMatch || !refreshMatch || !customMatch)
         return null;
@@ -222,7 +222,11 @@ function patchMainJsModelSelector(source, proxyPort, initialProviderMap, uiToken
      * effort suffix official models use. A renamed build is reported instead of silently unpatched.
      */
     const effortPatches = [
-        ['effort order', '["low","medium","high","xhigh","max"]', '["minimal","low","medium","high","xhigh","extra","max"]'],
+        [
+            'effort order',
+            ['["low","medium","high","xhigh","max"]', /"((?:[a-z]+ )*)low medium high xhigh max"\.split\(" "\)/g],
+            ['["minimal","low","medium","high","xhigh","extra","max"]', '"$1minimal low medium high xhigh extra max".split(" ")'],
+        ],
         [
             'effort labels',
             ['={low:"Low",', 'case "low":return"Low";'],
@@ -230,16 +234,14 @@ function patchMainJsModelSelector(source, proxyPort, initialProviderMap, uiToken
         ],
         [
             'label effort pattern',
-            [
-                '=/^(.*?)\\s*\\((low|medium|high|xhigh|max)(?:\\s+thinking)?\\)\\s*$/i',
-                '=/^(.*?)\\s*\\((low|medium|high|xhigh|extra\\s+high|max)(?:\\s+thinking)?\\)\\s*$/i',
-            ],
-            [
-                '=/^(.*?)\\s*\\((minimal|low|medium|high|xhigh|extra|max)(?:\\s+thinking)?\\)\\s*$/i',
-                '=/^(.*?)\\s*\\((minimal|low|medium|high|xhigh|extra\\s+high|extra|max)(?:\\s+thinking)?\\)\\s*$/i',
-            ],
+            [/=\/\^\(\.\*\?\)\\s\*\\\(\(((?:[a-z\\s+]+\|)*low\|medium\|high\|xhigh(?:\|extra\\s\+high)?\|max)\)\(\?:\\s\+thinking\)\?\\\)\\s\*\$\/i/g],
+            [(_full, inner) => `=/^(.*?)\\s*\\((minimal|${inner.replace(/\|max$/, '|extra|max')})(?:\\s+thinking)?\\)\\s*$/i`],
         ],
-        ['modelId effort pattern', '=/-(low|medium|high|xhigh|max)$/', '=/-(minimal|low|medium|high|xhigh|extra|max)$/'],
+        [
+            'modelId effort pattern',
+            [/=\/-\(((?:[a-z]+\|)*low\|medium\|high\|xhigh\|max)\)\$\//g],
+            [(_full, inner) => `=/-(minimal|${inner.replace(/\|max$/, '|extra|max')})$/`],
+        ],
     ];
     const geminiFilter = 'a?a.toLowerCase().includes("gemini"):!1';
     if (code.includes(geminiFilter)) {
@@ -262,10 +264,23 @@ function patchMainJsModelSelector(source, proxyPort, initialProviderMap, uiToken
         const replaces = Array.isArray(replaceSpec) ? replaceSpec : [replaceSpec];
         let matched = false;
         for (let i = 0; i < finds.length; i++) {
-            if (code.includes(finds[i])) {
-                code = code.split(finds[i]).join(replaces[i]);
-                matched = true;
-                break;
+            const f = finds[i];
+            const r = replaces[i];
+            if (typeof f === 'string') {
+                if (code.includes(f)) {
+                    code = code.split(f).join(String(r));
+                    matched = true;
+                    break;
+                }
+            }
+            else {
+                f.lastIndex = 0;
+                if (f.test(code)) {
+                    f.lastIndex = 0;
+                    code = typeof r === 'function' ? code.replace(f, r) : code.replace(f, r);
+                    matched = true;
+                    break;
+                }
             }
         }
         if (!matched)
